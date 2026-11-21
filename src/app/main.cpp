@@ -2678,7 +2678,7 @@ void runCommand(const std::string& line) {
       "  :reg [名前]                レジスタ一覧／1 本（停止中）",
       "  :reg xmm[N] / vN           ベクタ/浮動小数レジスタ（x86 xmm0-15 / arm64 v0-31、128bit）",
       "  :dr                        デバッグレジスタ（x86 dr0-7 / arm64 bvr/bcr/wvr/wcr）",
-      "  :p <式>  :p/x  :p/d         式の値を表示（10進+16進 / 16進 / 10進）",
+      "  :p <式>  :p/x  :p/d         式の値を表示（10進+16進 / 16進 / 10進）。式: 数値/$reg/シンボル/lib(既定ライブラリ基底)/current(PC のイメージ基底)",
       "  :intel / :atandt           逆アセンブルの記法を Intel / AT&T(既定) に切替（x86）",
       "  :baseoff / :baseon         逆アセンブルのアドレスを イメージ先頭相対 / 実アドレス(既定) で表示",
       "  :mouse [on|off]            マウス操作の ON/OFF（省略でトグル）。ON=クリック/ドラッグ選択コピー、OFF=端末側の選択に戻す",

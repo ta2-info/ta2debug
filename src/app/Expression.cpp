@@ -220,6 +220,15 @@ bool Expression::parseName(uint64_t& v) {
     v = base->loadAddr;
     return true;
   }
+  if (name == "current") { // 'current' は「いま PC が居る実行体／ライブラリ」の基底
+    // uselib の明示指定に左右されず、シンボル検索の優先順 2 番目（実行文脈のイメージ）そのもの。
+    uint64_t pc = currentPc();
+    if (!pc) { pos_ = start; return fail("current: 停止中の PC が無い（停止している？）"); }
+    const Image* im = session_.images().byAddress(pc);
+    if (!im) { char b[40]; snprintf(b, sizeof(b), "current: PC (0x%llx) を含むイメージが無い", (unsigned long long)pc); pos_ = start; return fail(b); }
+    v = im->loadAddr;
+    return true;
+  }
   std::vector<const Image*> pref = session_.preferredImages(currentPc());
   if (pref.empty()) { pos_ = start; return fail("'" + name + "': 探すイメージが無い（アタッチ済み？）"); }
   for (const Image* im : pref) {
