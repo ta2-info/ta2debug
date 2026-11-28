@@ -32,6 +32,14 @@ public:
     Event e = q_.front(); q_.pop();
     return e;
   }
+  // 非ブロッキング取り出し。キューが空なら false（待たない）。バッチが各コマンド手前で
+  // 対象の終了/停止イベントを取りこぼさず浚うのに使う。
+  bool tryPop(Event& out) {
+    std::lock_guard<std::mutex> lk(m_);
+    if (q_.empty()) return false;
+    out = q_.front(); q_.pop();
+    return true;
+  }
 
 private:
   std::mutex m_;
