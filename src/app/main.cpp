@@ -1921,6 +1921,41 @@ void withBreakId(const std::string& arg, std::function<void(int)> fn) {
   });
 }
 
+// libc++ の std::map / std::set / multimap / multiset（内部は共通の __tree）を in-order に辿り、
+// 各ノードの先頭アドレスを返す。treeAddr は __tree オブジェクト先頭:
+//   +0x00 __begin_node_（最左ノード）, +0x08 __end_node_（その __left_ が根）, +0x10 size。
+// ノード: +0x00 __left_ / +0x08 __right_ / +0x10 __parent_ / +0x18 色 / +0x20 値。
+// 走査・列挙に要素の型やサイズは不要（リンク位置が要素型に依らず固定なので）。壊れた木でも
+// maxNodes と各ループのガードで必ず止まる。
+std::vector<uint64_t> treeNodesLibcxx(uint64_t treeAddr, int maxNodes) {
+  std::vector<uint64_t> out;
+  auto rd = [](uint64_t a, uint64_t& v) -> bool { return g_session.target().readMemory(a, &v, 8); };
+  const uint64_t endNode = treeAddr + 8;            // end() が指す番地（__end_node_）
+  uint64_t node = 0;
+  if (!rd(treeAddr, node) || node == 0) return out; // 最左（空なら終わり）
+  for (int i = 0; i < maxNodes && node && node != endNode; i++) {
+    out.push_back(node);
+    uint64_t r = 0;
+    if (!rd(node + 8, r)) break;
+    if (r) {                                         // 右部分木の最左が次
+      uint64_t n = r, l = 0; int guard = 0;
+      while (rd(n, l) && l && ++guard < 1000000) n = l;
+      node = n;
+    } else {                                         // 親へ上がり、自分が左 child になる最初の親が次
+      uint64_t n = node; int guard = 0;
+      while (++guard < 1000000) {
+        uint64_t p = 0;
+        if (!rd(n + 0x10, p) || p == 0) { n = endNode; break; }
+        uint64_t pl = 0; rd(p, pl);
+        if (pl == n) { n = p; break; }
+        n = p;
+      }
+      node = n;
+    }
+  }
+  return out;
+}
+
 void runCommand(const std::string& line) {
   // 非同期ジョブ（シンボル探索）実行中は次のコマンドを受けない（対象状態を同時に触らない）。
   if (g_jobRunning.load()) { g_message = "処理中です（ESC で中止してください）"; return; }
@@ -2353,6 +2388,81 @@ void runCommand(const std::string& line) {
                   + (trimStr(arg).empty() ? "" : ("（絞込: " + trimStr(arg) + "）")) + "  — :struct <型名>,<式> で展開";
     if (g_output.empty()) g_output.push_back(trimStr(arg).empty() ? "(型情報なし。-g/dSYM 付きでビルド？)" : "(一致なし)");
     g_outputTop = 0;
+  } else if (cmd == "map" || cmd.rfind("map/", 0) == 0) {
+    // libc++ の std::map / std::set（__tree）を辿って各要素を表示する。TUI・バッチ共通。
+    //   map[/書式] <tree式> [値オフセット=0x20] [件数]
+    // 走査に型情報は不要（ノードのリンク位置が固定）。値は examine と同じ書式（既定 /4xg）で、
+    // 各ノード+値オフセットから表示する。std::map の mapped 値なら値オフセットに 0x38 等を渡す。
+    if (!g_session.isAttached()) { g_message = "先に attach してください"; return; }
+    std::string spec; if (cmd.size() > 4) spec = cmd.substr(4);     // "map/..." 形式の書式部
+    std::vector<std::string> toks; { std::string cur; for (char ch : arg) { if (ch==' ') { if(!cur.empty()){toks.push_back(cur);cur.clear();} } else cur.push_back(ch); } if(!cur.empty()) toks.push_back(cur); }
+    if (spec.empty() && !toks.empty() && !toks[0].empty() && toks[0][0] == '/') { spec = toks[0].substr(1); toks.erase(toks.begin()); }
+    if (toks.empty()) { g_message = "使い方: map[/書式] <tree式> [値オフセット=0x20] [件数]（例: map/4xg $rdi+0x210 0x38）"; return; }
+    std::string treeExpr = toks[0];
+    uint64_t valoff = (toks.size() > 1) ? parseNum(toks[1]) : 0x20;
+    long wantNodes = (toks.size() > 2) ? (long)parseNum(toks[2]) : -1;
+    evalAsync(treeExpr, [spec, valoff, wantNodes](bool ok, uint64_t treeAddr, const std::string& eerr) {
+      if (!ok) { g_message = "式エラー: " + eerr; return; }
+      // 値表示の書式（examine と同じ解釈。既定 4xg）
+      int vcount = 0; char vfmt = 'x'; int vsize = 0;
+      { size_t i = 0; while (i < spec.size() && spec[i]>='0' && spec[i]<='9') { vcount=vcount*10+(spec[i]-'0'); i++; }
+        for (; i < spec.size(); i++) { char c=spec[i];
+          if (c=='b')vsize=1; else if(c=='h')vsize=2; else if(c=='w')vsize=4; else if(c=='g')vsize=8;
+          else if(c=='x'||c=='d'||c=='u'||c=='o'||c=='t'||c=='c'||c=='f'||c=='a'||c=='s')vfmt=c; }
+        if (vcount<=0) vcount = (vfmt=='s')?1:4; if (vsize<=0) vsize=8; if (vfmt=='c') vsize=1; }
+      uint64_t sz = 0; g_session.target().readMemory(treeAddr + 0x10, &sz, 8); // __tree の size フィールド
+      const int cap = 512;                                                     // 暴走防止の上限
+      int maxN = (wantNodes >= 0) ? (int)wantNodes : ((sz > 0 && sz <= (uint64_t)cap) ? (int)sz : cap);
+      if (maxN > cap) maxN = cap; if (maxN < 0) maxN = 0;
+      auto nodes = treeNodesLibcxx(treeAddr, maxN);
+      g_output.clear();
+      bool mism = (wantNodes < 0 && sz > 0 && (uint64_t)nodes.size() != sz);
+      char th[224];
+      snprintf(th, sizeof(th), "map 0x%llx  size=%llu  走査 %zu 件%s",
+               (unsigned long long)treeAddr, (unsigned long long)sz, nodes.size(),
+               mism ? "  ⚠ size と不一致（別 ABI / 破損 / 上限）" : "");
+      g_outputTitle = th;
+      for (size_t i = 0; i < nodes.size(); i++) {
+        uint64_t n = nodes[i];
+        // キー推定（node+0x20 近傍の最長 ASCII 連続列）。libc++ の std::string は SSO のレイアウトが
+        // 2 通りあり（既定＝先頭にサイズバイト＋+1 から文字 / 旧＝先頭から文字＋末尾にサイズ）、
+        // どちらでも読めるよう「最長の印字可能ラン」を採る。非文字列キー（int 等）は空になる。
+        uint8_t kb[24]; std::vector<char> kok; readMemoryTolerant(n + 0x20, kb, kok, sizeof(kb));
+        std::string key, run;
+        for (size_t j = 0; j < sizeof(kb); j++) {
+          char c = kok[j] ? (char)kb[j] : 0;
+          if (c >= 0x20 && c < 0x7f) { run += c; if (run.size() > key.size()) key = run; }
+          else run.clear();
+        }
+        char hd[80]; snprintf(hd, sizeof(hd), " [%zu] node 0x%llx", i, (unsigned long long)n);
+        std::string head = hd; if (!key.empty()) head += "  key:\"" + key + "\"";
+        g_output.push_back(head);
+        uint64_t vaddr = n + valoff;
+        if (vfmt == 's') {                                   // 値を C 文字列として
+          std::string str; uint8_t c = 0;
+          for (int q = 0; q < 256; q++) { if (!g_session.target().readMemory(vaddr+q, &c, 1)) break; if (c==0) break; str += (c>=0x20 && c<0x7f) ? (char)c : '.'; }
+          char hb[40]; snprintf(hb, sizeof(hb), "      0x%012llx  ", (unsigned long long)vaddr);
+          g_output.push_back(std::string(hb) + "\"" + str + "\"");
+        } else {                                             // 数値ダンプ（読めないバイトは **）
+          size_t total = (size_t)vcount*vsize; std::vector<uint8_t> buf(total, 0); std::vector<char> vok;
+          readMemoryTolerant(vaddr, buf.data(), vok, total);
+          g_session.maskBreakpoints(vaddr, buf.data(), total);
+          int perLine = vsize>=8 ? 2 : vsize>=4 ? 4 : 8;
+          for (int idx = 0; idx < vcount; ) {
+            char hb[40]; snprintf(hb, sizeof(hb), "      0x%012llx  ", (unsigned long long)(vaddr + (size_t)idx*vsize));
+            std::string s(hb);
+            for (int j = 0; j < perLine && idx < vcount; j++, idx++) {
+              bool allok = true; for (int bb = 0; bb < vsize; bb++) if (!vok[(size_t)idx*vsize + bb]) { allok = false; break; }
+              if (allok) { uint64_t v = 0; for (int bb = 0; bb < vsize; bb++) v |= (uint64_t)buf[(size_t)idx*vsize + bb] << (8*bb); s += formatValue(v, vfmt, vsize) + "  "; }
+              else s += "**  ";
+            }
+            g_output.push_back(s);
+          }
+        }
+      }
+      if (nodes.empty()) g_output.push_back("(エントリなし。空の map か tree アドレスが違います)");
+      g_outputTop = 0;
+    });
   } else if (cmd == "uselib") {
     std::string a = trimStr(arg);
     if (a.empty()) {
@@ -2704,6 +2814,7 @@ void runCommand(const std::string& line) {
       "  :syms <ライブラリ> [絞込]   そのライブラリのシンボル一覧（省略で既定ライブラリ）。独自定義(注釈)も * 印で混在。対話は曖昧フィルタ・Tab 並び替え・Ctrl+E 独自定義の表示切替",
       "  :struct <型名>,<式>        指定アドレスのメモリを DWARF の型として展開表示（-g/dSYM 要。例: struct Point,$rsp）",
       "  :types [絞込]              DWARF の型名一覧（構造体/共用体/enum/typedef）。:struct と併用",
+      "  :map[/書式] <tree式> [値オフセット=0x20] [件数]  libc++ の std::map/set（__tree）を辿り各要素を表示（値は examine 書式・既定 /4xg。map の値は 0x38 等）",
       "  :uselib [<名前>|-]          式でライブラリ名省略時に先に探す既定ライブラリを 表示 / 設定 / 解除",
       "\x1b[36m― 注釈（自分で付ける名前・メモ） ―\x1b[0m",
       "  :ann <式>,<名前>[,<メモ>]   そのアドレスに名前を付ける（以降 :b <名前> / 式で引ける・表示にも出る）",
@@ -2758,7 +2869,7 @@ void runCommand(const std::string& line) {
 void completeCommand() {
   if (g_cmdline.find(' ') != std::string::npos) return;
   static const char* CMDS[] = {"attach", "detach", "run", "runroot", "runasroot", "launch", "restart", "rerun", "auto", "sym", "what", "whatis", "quit", "p", "setmem", "memset", "wf", "rf", "intel", "atandt", "baseoff", "baseon", "dr", "dis", "libs", "syms", "uselib", "b", "bh", "tb", "tbh", "bl", "be", "bedit", "bd", "bt",
-                               "w", "reg", "x", "img", "seg", "help", "ann", "memo", "unann", "anns", "struct", "types", "scwatch", "scstop", "mouse"};
+                               "w", "reg", "x", "map", "img", "seg", "help", "ann", "memo", "unann", "anns", "struct", "types", "scwatch", "scstop", "mouse"};
   std::vector<std::string> cands;
   for (const char* c : CMDS)
     if (std::string(c).rfind(g_cmdline, 0) == 0) cands.push_back(c); // 接頭辞一致
