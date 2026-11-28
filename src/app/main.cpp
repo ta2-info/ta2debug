@@ -3400,8 +3400,27 @@ bool disToOutput(const std::string& arg) {
   return true;
 }
 
+// 各コマンド手前で、前のコマンド以降に非同期で届いた対象の「終了/停止」を取りこぼさず拾う。
+// 終了/停止イベントは本来 batchWaitForStop が消費するが、待たないコマンド（reg/x/p/bt 等）の
+// 後やコマンド間で対象が落ちた場合にも気づけるよう、ここでキューを浚って報告する。
+// これにより「ブレイク設定ミスで c が素通り→対象が終了」したケースでも、その終了を見逃さない。
+void drainBatchEvents() {
+  Event e;
+  while (g_queue.tryPop(e)) {
+    if (e.kind == Event::TargetExited) {
+      if (g_session.isAttached()) g_session.detach();
+      g_state = UiState::Idle;
+      batchPrint("対象プロセスが終了しました");
+    } else if (e.kind == Event::Stopped) {
+      if (onStoppedEvent()) batchStopReport(); // 自発停止（attach 走行中のブレイク命中など）
+    }
+    // JobDone/Progress/Resize/Mouse はバッチでは無視
+  }
+}
+
 // 1 行を実行。false を返したら終了（quit）。
 bool batchExec(const std::string& raw) {
+  drainBatchEvents(); // まず、前コマンド以降に対象が終了/停止していないか拾う（取りこぼし防止）
   size_t a = raw.find_first_not_of(" \t"); if (a == std::string::npos) return true; // 空行
   size_t b = raw.find_last_not_of(" \t");
   std::string line = raw.substr(a, b - a + 1);
@@ -3433,7 +3452,8 @@ bool batchExec(const std::string& raw) {
   bool willStop = false; // 停止を待つべきコマンドか
   if (cmd == "c" || cmd == "continue") {
     if (g_state == UiState::Stopped) { g_session.cont(); g_state = UiState::Running; willStop = true; }
-    else batchPrint("（停止していません）");
+    else if (g_state == UiState::Running) batchPrint("（停止していません。attach 後は走行中です。wait で停止/終了を待てます）");
+    else batchPrint("（停止していません。先に run/attach してください）");
   } else if (cmd == "s" || cmd == "si" || cmd == "step" || cmd == "stepi") {
     if (g_state == UiState::Stopped) { g_session.stepInto(); g_state = UiState::Running; willStop = true; }
     else batchPrint("（停止していません）");
