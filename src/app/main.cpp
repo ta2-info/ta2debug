@@ -57,6 +57,10 @@ std::string g_message; // 最下行の通知
 
 bool g_interactive = true; // TUI か（false=バッチ。イベントループが無いのでジョブは同期実行）
 
+// バッチ: 対象が意図せず終了/クラッシュしたときにスクリプトを打ち切るか（既定は打ち切らない）。
+// onexit コマンド（スクリプト内）または CLI の --stop-on-exit で true にする。
+bool g_batchStopOnExit = false;
+
 // ---- 非同期シンボル式評価ジョブ ----
 // b/bh/w/sym などのシンボル式評価は、既定ライブラリ／主実行ファイルに無い名前だと
 // 全ロード済みイメージを横断して探す。cold では各イメージの symtab 読込が重く、
@@ -3404,23 +3408,32 @@ bool disToOutput(const std::string& arg) {
 // 終了/停止イベントは本来 batchWaitForStop が消費するが、待たないコマンド（reg/x/p/bt 等）の
 // 後やコマンド間で対象が落ちた場合にも気づけるよう、ここでキューを浚って報告する。
 // これにより「ブレイク設定ミスで c が素通り→対象が終了」したケースでも、その終了を見逃さない。
-void drainBatchEvents() {
+// 返り値 true のとき「onexit stop が有効で、対象が終了/クラッシュした」→ 呼び出し側はスクリプトを打ち切る。
+bool drainBatchEvents() {
+  bool abort = false;
   Event e;
   while (g_queue.tryPop(e)) {
     if (e.kind == Event::TargetExited) {
       if (g_session.isAttached()) g_session.detach();
       g_state = UiState::Idle;
       batchPrint("対象プロセスが終了しました");
+      if (g_batchStopOnExit) abort = true;
     } else if (e.kind == Event::Stopped) {
-      if (onStoppedEvent()) batchStopReport(); // 自発停止（attach 走行中のブレイク命中など）
+      if (onStoppedEvent()) { // 自発停止（attach 走行中のブレイク命中・クラッシュなど）
+        batchStopReport();
+        if (g_batchStopOnExit && g_session.stopException() != 0) abort = true; // クラッシュ（例外）停止
+      }
     }
     // JobDone/Progress/Resize/Mouse はバッチでは無視
   }
+  return abort;
 }
 
 // 1 行を実行。false を返したら終了（quit）。
 bool batchExec(const std::string& raw) {
-  drainBatchEvents(); // まず、前コマンド以降に対象が終了/停止していないか拾う（取りこぼし防止）
+  // まず、前コマンド以降に対象が終了/停止していないか拾う（取りこぼし防止）。
+  // onexit stop が有効で終了/クラッシュを検知したら、ここで以降のコマンドを実行せず打ち切る。
+  if (drainBatchEvents()) { batchPrint("onexit stop: 対象が終了/クラッシュしたため、以降のコマンドを実行せずスクリプトを終了します"); return false; }
   size_t a = raw.find_first_not_of(" \t"); if (a == std::string::npos) return true; // 空行
   size_t b = raw.find_last_not_of(" \t");
   std::string line = raw.substr(a, b - a + 1);
@@ -3469,6 +3482,14 @@ bool batchExec(const std::string& raw) {
   } else if (cmd == "dis" || cmd == "disas" || cmd == "disassemble") {
     // バッチにはペインが無いので、逆アセンブルをテキスト出力する（x/Ni 相当）。
     if (disToOutput(arg)) batchPrintResults(); else if (!g_message.empty()) batchPrint(g_message);
+  } else if (cmd == "onexit") { // バッチ専用: 対象の終了/クラッシュでスクリプトを打ち切るか
+    if (arg.empty())
+      batchPrint(std::string("onexit = ") + (g_batchStopOnExit
+        ? "stop（対象が終了/クラッシュしたらスクリプトを打ち切る）"
+        : "continue（既定: 打ち切らず続行）"));
+    else if (arg == "stop" || arg == "abort" || arg == "halt") { g_batchStopOnExit = true;  batchPrint("onexit = stop（対象が終了/クラッシュしたらスクリプトを打ち切る）"); }
+    else if (arg == "continue" || arg == "go" || arg == "off" || arg == "ignore") { g_batchStopOnExit = false; batchPrint("onexit = continue（打ち切らず続行）"); }
+    else batchPrint("使い方: onexit stop|continue  （引数なしで現在値を表示）");
   } else if (cmd == "wait") {
     if (g_state == UiState::Running) willStop = true;
     else batchPrint("（実行中ではありません）");
@@ -3490,6 +3511,14 @@ bool batchExec(const std::string& raw) {
     batchWaitForStop(exited);
     if (exited) batchPrint("対象プロセスが終了しました");
     else batchStopReport();
+    // onexit stop: この継続/ステップの結果、対象が終了 or クラッシュ（例外停止）したら打ち切る。
+    bool crashed = !exited && g_session.stopException() != 0;
+    if (g_batchStopOnExit && (exited || crashed)) {
+      batchPrint(exited
+        ? "onexit stop: 対象が終了したため、以降のコマンドを実行せずスクリプトを終了します"
+        : "onexit stop: 対象がクラッシュしたため、以降のコマンドを実行せずスクリプトを終了します");
+      return false;
+    }
   }
   return true;
 }
@@ -3543,9 +3572,12 @@ void printUsage() {
     "オプション:\n"
     "  --root-child (--keep-root)                起動する子を降格せず root のまま走らせる\n"
     "                                            （既定は sudo 実行時に呼び出しユーザへ降格）\n"
+    "  --stop-on-exit (--onexit-stop)            対象が意図せず終了/クラッシュしたらスクリプトを打ち切る\n"
+    "                                            （既定は打ち切らず続行。スクリプト内 onexit stop と同じ）\n"
     "バッチのコマンド（':' 接頭辞も可）:\n"
     "  run <パス>（runroot で root 維持）/attach <pid>/detach  c(継続) s(ステップイン) n(オーバ) wait(停止まで待つ)\n"
     "  where(バックトレース)  b/bh/w(ブレイク)  bl/bd/bt  reg [名]  x[/fmt] <式>  sym/what/img/seg  auto  help  q\n"
+    "  onexit stop|continue                      対象の終了/クラッシュでスクリプトを打ち切る（stop）/続行（continue=既定）\n"
     "  停止すると位置・理由・syscall・バックトレースを自動表示。attach は走行継続なので wait で停止を待つ。\n",
     stdout);
 }
@@ -3562,6 +3594,7 @@ int main(int argc, char** argv) {
     else if (a == "-o") { if (i + 1 < argc) ocmds.push_back(argv[++i]); }
     else if (a == "-s" || a == "--source") { if (i + 1 < argc) { scriptPath = argv[++i]; haveScript = true; } }
     else if (a == "--root-child" || a == "--keep-root") keepRootChild = true; // 子を降格しない
+    else if (a == "--stop-on-exit" || a == "--onexit-stop") g_batchStopOnExit = true; // バッチ: 対象の終了/クラッシュで打ち切る
     else if (a == "-h" || a == "--help") { printUsage(); return 0; }
     else target.push_back(a);
   }
