@@ -3727,10 +3727,14 @@ void printUsage() {
     "  スクリプト/-o 内は '#' 以降を行コメントにできる（行頭でも行末でも可）。\n"
     "  ただし '#' の直後が数字のもの（bd #3 のブレイク番号・memo の #42 など）は残す。\n"
     "オプション:\n"
+    "  -b (--batch)                              非対話（バッチ）モードで起動（-o / -s があれば省略可）\n"
+    "  -o \"<cmd>\"                                バッチで実行するコマンド（複数指定可・指定順に実行）\n"
+    "  -s <file|-> (--source)                    コマンドをファイル（- で標準入力）から 1 行ずつ読む\n"
     "  --root-child (--keep-root)                起動する子を降格せず root のまま走らせる\n"
     "                                            （既定は sudo 実行時に呼び出しユーザへ降格）\n"
     "  --stop-on-exit (--onexit-stop)            対象が意図せず終了/クラッシュしたらスクリプトを打ち切る\n"
     "                                            （既定は打ち切らず続行。スクリプト内 onexit stop と同じ）\n"
+    "  -h (--help)                               この使い方を表示して終了（root 不要）\n"
     "バッチのコマンド（':' 接頭辞も可）:\n"
     "  run <パス>（runroot で root 維持）/attach <pid>/detach  c(継続) s(ステップイン) n(オーバ) wait(停止まで待つ)\n"
     "  where(バックトレース)  b/bh/w(ブレイク)  bl/bd/bt  reg [名]  x[/fmt] <式>  sym/what/img/seg  auto  help  q\n"
@@ -3740,7 +3744,9 @@ void printUsage() {
 }
 
 int main(int argc, char** argv) {
-  // 引数解析: -b バッチ, -o <cmd>（複数可）, -s <file|->, -h ヘルプ, 残りは対象(pid / パス[+引数])
+  // 引数解析: -b/--batch, -o <cmd>（複数可）, -s/--source <file|->, --root-child/--keep-root,
+  //          --stop-on-exit/--onexit-stop, -h/--help, 残りは対象(pid / パス[+引数])。
+  //          printUsage() の「オプション」節と内容を一致させること（増減時は両方直す）。
   // （-h は root 不要にしたいので geteuid チェックより前に処理する）
   bool batch = false, haveScript = false, keepRootChild = false;
   std::string scriptPath;
