@@ -2440,11 +2440,22 @@ void runCommand(const std::string& line) {
         char hd[80]; snprintf(hd, sizeof(hd), " [%zu] node 0x%llx", i, (unsigned long long)n);
         std::string head = hd; if (!key.empty()) head += "  key:\"" + key + "\"";
         g_output.push_back(head);
+        // ノードの内部リンク（__tree の固定レイアウト: +0x00 left / +0x08 right / +0x10 parent /
+        // +0x18 color）を 1 行の見出しとして出す。以降の "val" 行（= node+値オフセットの要素）と
+        // 何をダンプしているか区別できるように。読めない語は ?? を出す。
+        { uint8_t lb[0x19]; std::vector<char> lok; readMemoryTolerant(n, lb, lok, sizeof(lb));
+          auto w = [&](int off) -> std::string {
+            for (int b = 0; b < 8; b++) if (!lok[off + b]) return std::string("??");
+            uint64_t v = 0; for (int b = 0; b < 8; b++) v |= (uint64_t)lb[off + b] << (8 * b);
+            char t[20]; snprintf(t, sizeof(t), "0x%llx", (unsigned long long)v); return t; };
+          const char* col = !lok[0x18] ? "?" : (lb[0x18] ? "black" : "red");
+          g_output.push_back("  lnk left " + w(0) + "  right " + w(8) + "  parent " + w(0x10) + "  color " + col);
+        }
         uint64_t vaddr = n + valoff;
         if (vfmt == 's') {                                   // 値を C 文字列として
           std::string str; uint8_t c = 0;
           for (int q = 0; q < 256; q++) { if (!g_session.target().readMemory(vaddr+q, &c, 1)) break; if (c==0) break; str += (c>=0x20 && c<0x7f) ? (char)c : '.'; }
-          char hb[40]; snprintf(hb, sizeof(hb), "      0x%012llx  ", (unsigned long long)vaddr);
+          char hb[40]; snprintf(hb, sizeof(hb), "  val 0x%012llx  ", (unsigned long long)vaddr);
           g_output.push_back(std::string(hb) + "\"" + str + "\"");
         } else {                                             // 数値ダンプ（読めないバイトは **）
           size_t total = (size_t)vcount*vsize; std::vector<uint8_t> buf(total, 0); std::vector<char> vok;
@@ -2456,7 +2467,7 @@ void runCommand(const std::string& line) {
             for (int idx = 0; idx < vcount; idx++) {
               bool allok = true; for (int bb = 0; bb < 8; bb++) if (!vok[(size_t)idx*8 + bb]) { allok = false; break; }
               uint64_t v = 0; for (int bb = 0; bb < 8; bb++) v |= (uint64_t)buf[(size_t)idx*8 + bb] << (8*bb);
-              char hb[48]; snprintf(hb, sizeof(hb), "      0x%012llx  ", (unsigned long long)(vaddr + (size_t)idx*8));
+              char hb[48]; snprintf(hb, sizeof(hb), "  val 0x%012llx  ", (unsigned long long)(vaddr + (size_t)idx*8));
               g_output.push_back(std::string(hb) + (allok ? formatValue(v, 'x', 8) : "**************"));
               if (!allok || v == 0) continue;
               std::vector<uint8_t> db((size_t)derefBytes, 0); std::vector<char> dok;
@@ -2481,7 +2492,7 @@ void runCommand(const std::string& line) {
           } else {
             int perLine = vsize>=8 ? 2 : vsize>=4 ? 4 : 8;
             for (int idx = 0; idx < vcount; ) {
-              char hb[40]; snprintf(hb, sizeof(hb), "      0x%012llx  ", (unsigned long long)(vaddr + (size_t)idx*vsize));
+              char hb[40]; snprintf(hb, sizeof(hb), "  val 0x%012llx  ", (unsigned long long)(vaddr + (size_t)idx*vsize));
               std::string s(hb);
               for (int j = 0; j < perLine && idx < vcount; j++, idx++) {
                 bool allok = true; for (int bb = 0; bb < vsize; bb++) if (!vok[(size_t)idx*vsize + bb]) { allok = false; break; }
@@ -2849,6 +2860,7 @@ void runCommand(const std::string& line) {
       "  :types [絞込]              DWARF の型名一覧（構造体/共用体/enum/typedef）。:struct と併用",
       "  :map[/書式] <tree式> [値オフセット=0x20] [件数|-] [ポインタ先バイト数]  libc++ の std::map/set（__tree）を辿り各要素を表示",
       "                             （値は examine 書式・既定 /4xg。map の値は 0x38 等。第4引数>0 で値ワードがポインタなら指す先をそのバイト数だけ入れ子ダンプ）",
+      "                             各ノードは key:/ lnk（left/right/parent/color）/ val（node+値オフセット）とラベル付きで表示",
       "  :uselib [<名前>|-]          式でライブラリ名省略時に先に探す既定ライブラリを 表示 / 設定 / 解除",
       "\x1b[36m― 注釈（自分で付ける名前・メモ） ―\x1b[0m",
       "  :ann <式>,<名前>[,<メモ>]   そのアドレスに名前を付ける（以降 :b <名前> / 式で引ける・表示にも出る）",
