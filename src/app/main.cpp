@@ -1981,6 +1981,9 @@ void runCommand(const std::string& line) {
         } else g_message = "式エラー: " + eerr;
         return;
       }
+      // 非同期シンボル解決の完了は JobDone で後から走る。その間に対象が終了（TargetExited→detach で
+      // arch を破棄）していることがあるので、ここで再確認してから対象へ触る（さもないと null arch 参照）。
+      if (!g_session.isAttached()) { g_message = "対象が終了したためブレイクを設定できません"; return; }
       const Breakpoint* bp = g_session.breaks().add(addr);
       if (bp) {
         std::string w = g_session.describe(addr);
@@ -2000,6 +2003,7 @@ void runCommand(const std::string& line) {
         } else g_message = "式エラー: " + eerr;
         return;
       }
+      if (!g_session.isAttached()) { g_message = "対象が終了したため HW ブレイクを設定できません"; return; }
       const Breakpoint* bp = g_session.breaks().addHw(addr);
       if (bp) {
         g_session.syncHwBreaks(); // デバッグレジスタへ反映
@@ -2023,6 +2027,7 @@ void runCommand(const std::string& line) {
         } else g_message = "式エラー: " + eerr;
         return;
       }
+      if (!g_session.isAttached()) { g_message = "対象が終了したためブレイクを設定できません"; return; }
       const Breakpoint* bp = hw ? g_session.breaks().addHw(addr, true) : g_session.breaks().add(addr, true);
       if (bp) {
         if (hw) g_session.syncHwBreaks();
@@ -2054,6 +2059,7 @@ void runCommand(const std::string& line) {
         } else g_message = "式エラー: " + eerr;
         return;
       }
+      if (!g_session.isAttached()) { g_message = "対象が終了したためウォッチを設定できません"; return; }
       if (addr % (uint64_t)size != 0) { char m[96]; snprintf(m, sizeof(m), "アドレス 0x%llx は %d バイト境界に未整列", (unsigned long long)addr, size); g_message = m; return; }
       const Breakpoint* wp = g_session.breaks().addWatch(addr, size, onR, onW);
       if (wp) {
