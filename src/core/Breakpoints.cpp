@@ -5,6 +5,7 @@ namespace ta2 {
 // ---- 物理層 ----
 
 bool Breakpoints::addSoft(uint64_t addr) {
+  if (!target_.isAttached()) return false; // 対象なし（detach 後に arch を破棄済み）→ arch 参照を避ける
   if (orig_.count(addr)) return true; // すでに張ってある
   std::vector<uint8_t> bytes = target_.arch().softBreakBytes();
   std::vector<uint8_t> save(bytes.size());
@@ -43,6 +44,7 @@ void Breakpoints::removeAll() {
 
 // HW ブレイク/ウォッチを debugState バッファへ反映（Session がスレッドごとに呼ぶ）
 void Breakpoints::applyHwInto(void* ds) const {
+  if (!target_.isAttached()) return; // 対象なし（detach 後に arch を破棄済み）→ arch 参照を避ける
   Arch& a = target_.arch();
   int ecap = a.hwBreakCount();
   int wcap = a.hwWatchCount();
@@ -89,6 +91,7 @@ bool Breakpoints::addTempHw(uint64_t addr) {
 
 // forWatch 用に空きデバッグレジスタ番号を返す（x86 は実行/ウォッチで DR 共用のため全体を見る）
 int Breakpoints::allocHwSlot(bool forWatch) const {
+  if (!target_.isAttached()) return -1; // 対象なし（detach 後に arch を破棄済み）→ arch 参照を避ける
   Arch& a = target_.arch();
   int cap = forWatch ? a.hwWatchCount() : a.hwBreakCount();
   bool shared = a.hwExecWatchSharePool();
