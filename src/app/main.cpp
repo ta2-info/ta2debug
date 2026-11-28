@@ -2900,12 +2900,16 @@ void runCommand(const std::string& line) {
       "\x1b[36m― その他 ―\x1b[0m",
       "  :help / :h / :?            このヘルプ",
       "  :q                         終了",
-      "  非対話: ta2debug -b <対象> -o \"cmd\" …（AI/スクリプト向け。-h で詳細）",
+      "  非対話(バッチ): ta2debug -b <対象> -o \"cmd\" …（AI/スクリプト向け）。script 制御 onexit・# コメント等は -h",
       "",
       "\x1b[2m式には 16進(0x..)/10進、シンボル名、レジスタ名、main+0x10 のような加減算が使えます。\x1b[0m",
       "\x1b[2mlib＝既定ライブラリ（uselib、無ければ主実行ファイル）の基底、current＝いま PC が居るイメージの基底。\x1b[0m",
     };
     for (const char* line : H) g_output.push_back(line);
+  } else if (cmd == "onexit") {
+    // バッチ専用コマンド（batchExec で処理）。TUI にはイベントループがあり終了/停止は即時に反映されるので
+    // 「スクリプトを打ち切る」概念が無い。誤って TUI で打たれたとき、未知コマンド扱いにせず案内する。
+    g_message = "onexit はバッチ専用です（-b のスクリプト制御。CLI では --stop-on-exit）。TUI では不要です";
   } else {
     g_message = "不明なコマンド: " + cmd + "（:help でコマンド一覧）";
   }
