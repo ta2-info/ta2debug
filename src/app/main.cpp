@@ -53,6 +53,7 @@ UiState g_state = UiState::Idle;
 
 std::string g_cmdline;
 bool g_cmdMode = false;
+int g_cmdCursor = 0; // コマンド入力行の挿入位置（g_cmdline 内のバイト添字 0..size）。←→/クリックで移動し、入力は挿入
 std::string g_message; // 最下行の通知
 
 bool g_interactive = true; // TUI か（false=バッチ。イベントループが無いのでジョブは同期実行）
@@ -1144,7 +1145,10 @@ void handleBpEditorKey(int c) {
 // それ以外は隠す。各 flush の直前（選択オーバレイ描画の後）に呼ぶこと。
 static void updateInputCursor(int cols, int rows) {
   if (g_cmdMode) {
-    int col = layout::displayWidth(":" + g_cmdline); // ANSI=0 / 全角=2 を考慮した表示幅
+    // カーソルは末尾ではなく挿入位置（g_cmdCursor）に出す。":" + カーソル手前までの表示幅が桁。
+    if (g_cmdCursor < 0) g_cmdCursor = 0;
+    if (g_cmdCursor > (int)g_cmdline.size()) g_cmdCursor = (int)g_cmdline.size();
+    int col = layout::displayWidth(":" + g_cmdline.substr(0, (size_t)g_cmdCursor)); // ANSI=0 / 全角=2 を考慮
     if (col > cols - 1) col = cols - 1;
     if (col < 0) col = 0;
     g_term.showCursorAt(col, rows - 1);
@@ -2898,6 +2902,7 @@ void runCommand(const std::string& line) {
       "    \"; → 0x… <シンボル>\" と補足表示（既知シンボルならアドレスと両方。jmp 系も同じ）。",
       "  PLT/スタブは \"symbol stub for: X\" と解決表示。C++ 名はデマングルしテンプレートを省略（std::map<…>）。",
       "\x1b[36m― その他 ―\x1b[0m",
+      "  コマンド入力行: ←→ でカーソル移動（クリックでも移動）・挿入編集。BS=手前/Ctrl+D=後ろを削除、Ctrl+A/E=行頭/行末、Tab=補完",
       "  :help / :h / :?            このヘルプ",
       "  :q                         終了",
       "  非対話(バッチ): ta2debug -b <対象> -o \"cmd\" …（AI/スクリプト向け）。script 制御 onexit・# コメント等は -h",
@@ -3178,7 +3183,7 @@ void annotateAtCursor() {
     char ab[32]; snprintf(ab, sizeof(ab), "0x%llx", (unsigned long long)a);
     std::string line = "ann " + std::string(ab) + "," + ex->name;
     if (!ex->memo.empty()) line += "," + ex->memo; // メモは3番目（空なら付けない）
-    g_cmdMode = true; g_cmdline = line; g_message.clear(); render();
+    g_cmdMode = true; g_cmdline = line; g_cmdCursor = (int)g_cmdline.size(); g_message.clear(); render();
     return;
   }
   // 新規 → func<0詰16進オフセット> を自動命名して登録。
@@ -3303,6 +3308,12 @@ void onMouse(int button, int mx, int my, bool press) {
       g_mouseDragging = false;
       render();
     } else {                                            // 移動なし → クリック操作（押下時の修飾キーで分岐）
+      if (g_cmdMode && my == g_term.rows()) {           // コマンド入力行（最下行）クリック → その桁へテキストカーソル移動
+        int idx = (mx - 1) - 1;                          // 0 始まり桁 x=mx-1。先頭桁は ":" なので cmdline[0] は x=1
+        if (idx < 0) idx = 0;                            // 入力は ASCII のみ（1 文字=1 桁）なので桁=バイト添字
+        if (idx > (int)g_cmdline.size()) idx = (int)g_cmdline.size();
+        g_cmdCursor = idx; renderCmdline(); return;
+      }
       onDisasmClick(mx, my, g_mouseDownMods | mods);
     }
     return;
@@ -3343,7 +3354,7 @@ void onKey(int c) {
         if (nhit && g_symsSel >= 0 && g_symsSel < nhit) { toggleBreakAt(g_symsHits[g_symsSel]->addr); symsRebuild(); symsEnsureVisible(avail); }
         render(); return;
       }
-      if (c == ':') { closeOv(); g_cmdMode = true; g_cmdline.clear(); g_message.clear(); render(); return; } // 閉じてコマンドへ
+      if (c == ':') { closeOv(); g_cmdMode = true; g_cmdline.clear(); g_cmdCursor = 0; g_message.clear(); render(); return; } // 閉じてコマンドへ
       if (c >= 0x20 && c < 0x7f) { g_symsFilter.push_back((char)c); g_symsSel = 0; g_outputTop = 0; symsRebuild(); render(); return; } // 絞り込みに追記
       return;                                                                               // その他は無視（閉じない）
     }
@@ -3360,7 +3371,7 @@ void onKey(int c) {
     if (c == KEY_UP)   { g_outputTop = std::max(0, g_outputTop - 1); render(); return; }
     if (c == KEY_DOWN) { g_outputTop = std::min(maxTop, g_outputTop + 1); render(); return; }
     if (c == 'q') { closeOv(); render(); return; }
-    if (c == ':') { closeOv(); g_cmdMode = true; g_cmdline.clear(); g_message.clear(); render(); return; } // 閉じてコマンド入力へ
+    if (c == ':') { closeOv(); g_cmdMode = true; g_cmdline.clear(); g_cmdCursor = 0; g_message.clear(); render(); return; } // 閉じてコマンド入力へ
     if (c == '\r' || c == '\n') { if (g_xActive) xContinue(); else g_outputTop = std::min(maxTop, g_outputTop + avail); render(); return; }
     if (c == 'j') { g_outputTop = std::min(maxTop, g_outputTop + 1); render(); return; } // 1 行下
     if (c == 'k') { g_outputTop = std::max(0, g_outputTop - 1); render(); return; }      // 1 行上
@@ -3371,13 +3382,20 @@ void onKey(int c) {
     return;                                                                            // その他は無視（閉じない）
   }
   if (g_cmdMode) {
-    // Enter/ESC はモードを抜けて状態が変わり得るので全描画。打鍵・BS・補完は最下行だけ更新して
-    // 無関係なペインを触らない（＝入力中のチラつきを無くす）。
-    if (c == '\r' || c == '\n') { g_cmdMode = false; runCommand(g_cmdline); g_cmdline.clear(); render(); return; }
-    if (c == 27) { g_cmdMode = false; g_cmdline.clear(); g_message.clear(); render(); return; } // ESC
-    if (c == '\t') { completeCommand(); renderCmdline(); return; }                         // TAB 補完
-    if (c == 127 || c == 8) { if (!g_cmdline.empty()) g_cmdline.pop_back(); g_message.clear(); renderCmdline(); return; } // BS
-    if (c >= 0x20 && c < 0x7f) { g_cmdline.push_back((char)c); g_message.clear(); renderCmdline(); return; }
+    // Enter/ESC はモードを抜けて状態が変わり得るので全描画。それ以外（打鍵・BS・補完・カーソル移動）は
+    // 最下行だけ更新して無関係なペインを触らない（＝入力中のチラつきを無くす）。
+    // g_cmdCursor は g_cmdline 内の挿入位置（バイト添字）。入力は ASCII のみ（1 文字=1 バイト=1 桁）。
+    int n = (int)g_cmdline.size();
+    if (c == '\r' || c == '\n') { g_cmdMode = false; runCommand(g_cmdline); g_cmdline.clear(); g_cmdCursor = 0; render(); return; }
+    if (c == 27) { g_cmdMode = false; g_cmdline.clear(); g_cmdCursor = 0; g_message.clear(); render(); return; } // ESC
+    if (c == '\t') { completeCommand(); g_cmdCursor = (int)g_cmdline.size(); renderCmdline(); return; }          // TAB 補完（末尾へ）
+    if (c == KEY_LEFT)  { if (g_cmdCursor > 0) g_cmdCursor--; renderCmdline(); return; }                          // ← 1 文字左へ
+    if (c == KEY_RIGHT) { if (g_cmdCursor < n) g_cmdCursor++; renderCmdline(); return; }                          // → 1 文字右へ
+    if (c == 1)  { g_cmdCursor = 0; renderCmdline(); return; }                                                    // Ctrl+A: 行頭へ
+    if (c == 5)  { g_cmdCursor = n; renderCmdline(); return; }                                                    // Ctrl+E: 行末へ
+    if (c == 127 || c == 8) { if (g_cmdCursor > 0) { g_cmdline.erase((size_t)g_cmdCursor - 1, 1); g_cmdCursor--; } g_message.clear(); renderCmdline(); return; } // BS: カーソル直前を削除
+    if (c == 4)  { if (g_cmdCursor < n) g_cmdline.erase((size_t)g_cmdCursor, 1); g_message.clear(); renderCmdline(); return; } // Ctrl+D: カーソル位置の文字を削除
+    if (c >= 0x20 && c < 0x7f) { g_cmdline.insert((size_t)g_cmdCursor, 1, (char)c); g_cmdCursor++; g_message.clear(); renderCmdline(); return; } // カーソル位置へ挿入
     renderCmdline();
     return;
   }
@@ -3392,7 +3410,7 @@ void onKey(int c) {
   }
 
   switch (c) {
-    case ':': g_cmdMode = true; g_cmdline.clear(); g_message.clear(); render(); break;
+    case ':': g_cmdMode = true; g_cmdline.clear(); g_cmdCursor = 0; g_message.clear(); render(); break;
     case 's': if (g_state == UiState::Stopped) { g_curAddr = 0; g_session.stepInto(); g_state = UiState::Running; render(); } break;
     case 'n': if (g_state == UiState::Stopped) { g_curAddr = 0; g_session.stepOver(); g_state = UiState::Running; render(); } break;
     case 'N': if (g_state == UiState::Stopped) { g_curAddr = 0; g_session.stepOverHw(); g_state = UiState::Running; render(); } break; // Shift+N: HW ブレイクで step-over
