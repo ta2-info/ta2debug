@@ -2397,11 +2397,14 @@ void runCommand(const std::string& line) {
     std::string spec; if (cmd.size() > 4) spec = cmd.substr(4);     // "map/..." 形式の書式部
     std::vector<std::string> toks; { std::string cur; for (char ch : arg) { if (ch==' ') { if(!cur.empty()){toks.push_back(cur);cur.clear();} } else cur.push_back(ch); } if(!cur.empty()) toks.push_back(cur); }
     if (spec.empty() && !toks.empty() && !toks[0].empty() && toks[0][0] == '/') { spec = toks[0].substr(1); toks.erase(toks.begin()); }
-    if (toks.empty()) { g_message = "使い方: map[/書式] <tree式> [値オフセット=0x20] [件数]（例: map/4xg $rdi+0x210 0x38）"; return; }
+    if (toks.empty()) { g_message = "使い方: map[/書式] <tree式> [値オフセット=0x20] [件数|-] [ポインタ先バイト数]（例: map/8xg $rdi+0x210 0x38 - 64）"; return; }
     std::string treeExpr = toks[0];
     uint64_t valoff = (toks.size() > 1) ? parseNum(toks[1]) : 0x20;
-    long wantNodes = (toks.size() > 2) ? (long)parseNum(toks[2]) : -1;
-    evalAsync(treeExpr, [spec, valoff, wantNodes](bool ok, uint64_t treeAddr, const std::string& eerr) {
+    long wantNodes = -1;                                               // 件数（- / * は自動＝size ぶん）
+    if (toks.size() > 2 && toks[2] != "-" && toks[2] != "*") wantNodes = (long)parseNum(toks[2]);
+    long derefBytes = (toks.size() > 3) ? (long)parseNum(toks[3]) : 0; // 値が読めるアドレス(ポインタ)なら、その先をこのバイト数ぶん入れ子ダンプ（0=無効。vsize=8 のときのみ）
+    if (derefBytes < 0) derefBytes = 0; if (derefBytes > 4096) derefBytes = 4096;
+    evalAsync(treeExpr, [spec, valoff, wantNodes, derefBytes](bool ok, uint64_t treeAddr, const std::string& eerr) {
       if (!ok) { g_message = "式エラー: " + eerr; return; }
       // 値表示の書式（examine と同じ解釈。既定 4xg）
       int vcount = 0; char vfmt = 'x'; int vsize = 0;
@@ -2447,16 +2450,46 @@ void runCommand(const std::string& line) {
           size_t total = (size_t)vcount*vsize; std::vector<uint8_t> buf(total, 0); std::vector<char> vok;
           readMemoryTolerant(vaddr, buf.data(), vok, total);
           g_session.maskBreakpoints(vaddr, buf.data(), total);
-          int perLine = vsize>=8 ? 2 : vsize>=4 ? 4 : 8;
-          for (int idx = 0; idx < vcount; ) {
-            char hb[40]; snprintf(hb, sizeof(hb), "      0x%012llx  ", (unsigned long long)(vaddr + (size_t)idx*vsize));
-            std::string s(hb);
-            for (int j = 0; j < perLine && idx < vcount; j++, idx++) {
-              bool allok = true; for (int bb = 0; bb < vsize; bb++) if (!vok[(size_t)idx*vsize + bb]) { allok = false; break; }
-              if (allok) { uint64_t v = 0; for (int bb = 0; bb < vsize; bb++) v |= (uint64_t)buf[(size_t)idx*vsize + bb] << (8*bb); s += formatValue(v, vfmt, vsize) + "  "; }
-              else s += "**  ";
+          if (derefBytes > 0 && vsize == 8) {
+            // 1 ワードずつ出し、その値が読めるアドレス（＝ポインタ）なら指す先を derefBytes だけ入れ子ダンプ。
+            // ポインタでない（未マップ）値・NULL は入れ子を出さない（tag/subtag や空スロットは自然に除外される）。
+            for (int idx = 0; idx < vcount; idx++) {
+              bool allok = true; for (int bb = 0; bb < 8; bb++) if (!vok[(size_t)idx*8 + bb]) { allok = false; break; }
+              uint64_t v = 0; for (int bb = 0; bb < 8; bb++) v |= (uint64_t)buf[(size_t)idx*8 + bb] << (8*bb);
+              char hb[48]; snprintf(hb, sizeof(hb), "      0x%012llx  ", (unsigned long long)(vaddr + (size_t)idx*8));
+              g_output.push_back(std::string(hb) + (allok ? formatValue(v, 'x', 8) : "**************"));
+              if (!allok || v == 0) continue;
+              std::vector<uint8_t> db((size_t)derefBytes, 0); std::vector<char> dok;
+              readMemoryTolerant(v, db.data(), dok, (size_t)derefBytes);
+              g_session.maskBreakpoints(v, db.data(), (size_t)derefBytes);
+              bool anyok = false; for (char c : dok) if (c) { anyok = true; break; }
+              if (!anyok) continue;                            // 読めない＝ポインタではない
+              std::string what = g_session.describe(v);
+              char ab[64]; snprintf(ab, sizeof(ab), "        -> 0x%llx", (unsigned long long)v);
+              g_output.push_back(std::string(ab) + (what.empty() ? "" : ("  " + what)));
+              for (long off = 0; off < derefBytes; off += 16) {
+                char lh[40]; snprintf(lh, sizeof(lh), "          0x%012llx  ", (unsigned long long)(v + (uint64_t)off));
+                std::string ln(lh), asc;
+                for (int j = 0; j < 16 && off + j < derefBytes; j++) {
+                  if (dok[off + j]) { char hx[4]; snprintf(hx, sizeof(hx), "%02x ", db[off+j]); ln += hx; uint8_t c = db[off+j]; asc += (c>=0x20&&c<0x7f)?(char)c:'.'; }
+                  else { ln += "** "; asc += '?'; }
+                  if (j == 7) ln += " ";
+                }
+                g_output.push_back(ln + " |" + asc + "|");
+              }
             }
-            g_output.push_back(s);
+          } else {
+            int perLine = vsize>=8 ? 2 : vsize>=4 ? 4 : 8;
+            for (int idx = 0; idx < vcount; ) {
+              char hb[40]; snprintf(hb, sizeof(hb), "      0x%012llx  ", (unsigned long long)(vaddr + (size_t)idx*vsize));
+              std::string s(hb);
+              for (int j = 0; j < perLine && idx < vcount; j++, idx++) {
+                bool allok = true; for (int bb = 0; bb < vsize; bb++) if (!vok[(size_t)idx*vsize + bb]) { allok = false; break; }
+                if (allok) { uint64_t v = 0; for (int bb = 0; bb < vsize; bb++) v |= (uint64_t)buf[(size_t)idx*vsize + bb] << (8*bb); s += formatValue(v, vfmt, vsize) + "  "; }
+                else s += "**  ";
+              }
+              g_output.push_back(s);
+            }
           }
         }
       }
@@ -2814,7 +2847,8 @@ void runCommand(const std::string& line) {
       "  :syms <ライブラリ> [絞込]   そのライブラリのシンボル一覧（省略で既定ライブラリ）。独自定義(注釈)も * 印で混在。対話は曖昧フィルタ・Tab 並び替え・Ctrl+E 独自定義の表示切替",
       "  :struct <型名>,<式>        指定アドレスのメモリを DWARF の型として展開表示（-g/dSYM 要。例: struct Point,$rsp）",
       "  :types [絞込]              DWARF の型名一覧（構造体/共用体/enum/typedef）。:struct と併用",
-      "  :map[/書式] <tree式> [値オフセット=0x20] [件数]  libc++ の std::map/set（__tree）を辿り各要素を表示（値は examine 書式・既定 /4xg。map の値は 0x38 等）",
+      "  :map[/書式] <tree式> [値オフセット=0x20] [件数|-] [ポインタ先バイト数]  libc++ の std::map/set（__tree）を辿り各要素を表示",
+      "                             （値は examine 書式・既定 /4xg。map の値は 0x38 等。第4引数>0 で値ワードがポインタなら指す先をそのバイト数だけ入れ子ダンプ）",
       "  :uselib [<名前>|-]          式でライブラリ名省略時に先に探す既定ライブラリを 表示 / 設定 / 解除",
       "\x1b[36m― 注釈（自分で付ける名前・メモ） ―\x1b[0m",
       "  :ann <式>,<名前>[,<メモ>]   そのアドレスに名前を付ける（以降 :b <名前> / 式で引ける・表示にも出る）",
