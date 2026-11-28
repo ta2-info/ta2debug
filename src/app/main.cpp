@@ -3405,7 +3405,19 @@ bool batchExec(const std::string& raw) {
   size_t a = raw.find_first_not_of(" \t"); if (a == std::string::npos) return true; // 空行
   size_t b = raw.find_last_not_of(" \t");
   std::string line = raw.substr(a, b - a + 1);
-  if (line[0] == '#') return true;                 // コメント
+  if (line[0] == '#') return true;                 // 行頭コメント（行まるごと）
+  // 行末（インライン）コメント: 空白の後ろの '#' 以降を落とす。ただし '#' の直後が数字のものは
+  // bd/bt のブレイク番号（例 bd #3）や memo 内の "#42" なので対象外にする。語中の # も残す
+  // （直前が空白のときだけコメント開始とみなす。パスや引数中の a#b は壊さない）。
+  for (size_t i = 1; i < line.size(); i++) {
+    if (line[i] != '#') continue;
+    if (line[i - 1] != ' ' && line[i - 1] != '\t') continue;        // 直前が空白でなければ語中 # → 残す
+    if (i + 1 < line.size() && line[i + 1] >= '0' && line[i + 1] <= '9') continue; // #<数字> → 残す
+    size_t cut = line.find_last_not_of(" \t", i - 1);               // # 手前の空白も落とす
+    line = (cut == std::string::npos) ? std::string() : line.substr(0, cut + 1);
+    break;
+  }
+  if (line.empty()) return true;                   // 実質コメントだけの行
   if (line[0] == ':') line = line.substr(1);        // TUI と同じ ':' 綴りも許容
   if (line.empty()) return true;
 
@@ -3506,6 +3518,8 @@ void printUsage() {
     "  ta2debug -b [対象] -s スクリプト           非対話: ファイルの各行を実行（- で標準入力）\n"
     "  ta2debug -b [対象]                         非対話: 標準入力からコマンドを読む\n"
     "  （-o / -s があれば -b は省略可）\n"
+    "  スクリプト/-o 内は '#' 以降を行コメントにできる（行頭でも行末でも可）。\n"
+    "  ただし '#' の直後が数字のもの（bd #3 のブレイク番号・memo の #42 など）は残す。\n"
     "オプション:\n"
     "  --root-child (--keep-root)                起動する子を降格せず root のまま走らせる\n"
     "                                            （既定は sudo 実行時に呼び出しユーザへ降格）\n"
