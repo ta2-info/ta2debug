@@ -32,19 +32,20 @@ std::string base64(const std::string& in) {
 } // namespace
 
 namespace {
-// TUI 起動時に一度だけ IME を半角（ASCII 可能なキーボードレイアウト）へ切り替える。
-// 日本語入力モードのまま起動してもコマンドが全角になって弾かれないようにするため。
-// あくまで「起動時に一度」だけで、以後は固定しない（ユーザが全角へ自由に戻せる＝メモ入力等で
-// 全角を使える）。best-effort で、失敗しても無視する（端末のみ・GUI セッションが無ければ何も起きない）。
+} // namespace
+
+// IME を半角（ASCII 可能なキーボードレイアウト）へ一度切り替える。日本語入力モードのままでも
+// コマンドの「:」等が全角になって弾かれないようにするため。起動時と各停止（待ち状態）で呼ぶ。
+// あくまで都度「一度」切り替えるだけで固定はしない（ユーザは全角へ自由に戻せる＝メモ入力で使える）。
+// best-effort で、失敗しても無視する（端末のみ・GUI セッションが無ければ何も起きない）。
 // TISCopyCurrentASCIICapableKeyboardInputSource は日本語 IME ではなく ASCII 可能な
 // 「キーボードレイアウト」を返すので、選択すると確実に半角英数になる。
-void switchToAsciiInputSourceOnce() {
+void Terminal::imeToAscii() {
   TISInputSourceRef ascii = TISCopyCurrentASCIICapableKeyboardInputSource();
   if (!ascii) return;
   TISSelectInputSource(ascii);
   CFRelease(ascii);
 }
-} // namespace
 
 Terminal::~Terminal() { leave(); }
 
@@ -58,7 +59,7 @@ void Terminal::querySize() {
 
 void Terminal::enter() {
   if (active_) return;
-  switchToAsciiInputSourceOnce(); // 起動時だけ IME を半角へ（固定はしない）
+  imeToAscii(); // 起動時に IME を半角へ（固定はしない）。以後は各停止時にも呼ぶ
   tcgetattr(STDIN_FILENO, &saved_);
   struct termios raw = saved_;
   raw.c_lflag &= ~(ICANON | ECHO | ISIG);

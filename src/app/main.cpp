@@ -3948,6 +3948,9 @@ int main(int argc, char** argv) {
           g_resumeReserved = false;
           g_message += (g_message.empty() ? "" : "  ") + std::string("(c 予約は新たな停止で取消)");
         }
+        // 待ち状態に入ったので IME を半角へ戻す（次に押す「:」が全角「：」にならないように）。
+        // ただしコマンド/メモ入力中（全角で打っている最中）は横取りしない。
+        if (!g_cmdMode) g_term.imeToAscii();
         resetViewOnStop(); render();
       }
     }
