@@ -78,6 +78,16 @@ std::atomic<int> g_jobTotal{0};         // 探索対象イメージ総数
 bool g_jobOk = false; uint64_t g_jobAddr = 0; std::string g_jobErr;
 std::function<void(bool, uint64_t, const std::string&)> g_jobApply; // 結果適用（メインで実行）
 
+// ---- c（continue）予約再開 ----
+// シンボル探索ジョブ中に c を押すと、いま cont すると張り終える前に対象が走り去ってしまう。
+// そこで即再開せず「予約」し、ジョブ完了時に「要求が成功し、対象がまだ停止中」のときだけ
+// 再開する。失敗（式エラー／設置失敗／未ロード予約）・ESC 中止・待機中の別停止では予約を取消し、
+// 理由を表示して停止のまま残す（＝勝手に走らせない）。TUI 専用。1 ジョブずつ直列なので予約も 1 件。
+bool g_resumeReserved = false;
+// 直近ジョブの bp 設置結果: -1=bp 設置系ジョブでない / 0=設置に至らなかった / 1=設置成功。
+// b/bh/tb/tbh/w のラムダが設定し、JobDone が予約再開の可否判定に使う（0 は再開しない）。
+int g_jobBpOutcome = -1;
+
 // 入力スレッドが矢印キー（ESC[A など）を 1 つの合成コードに畳んで流す。これによりハンドラ側は
 // ESC 列を自前で組み立てる必要が無くなり、ESC 単独は即座に 27 として届く（反応が遅れない）。
 // 値はバイト（0..255）・マウスボタンコードと衝突しない範囲にする。
@@ -2017,6 +2027,7 @@ void runCommand(const std::string& line) {
   } else if (cmd == "b") {
     if (!g_session.isAttached()) { g_message = "先に attach してください"; return; }
     evalAsync(arg, [arg](bool ok, uint64_t addr, const std::string& eerr) {
+      g_jobBpOutcome = 0; // 設置できたら 1 に上げる（途中で return＝未設置なので c 予約は再開しない）
       if (!ok) {
         if (isUnresolvedSymError(eerr)) { // 未ロードのライブラリのシンボル → 予約（dlopen 後に自動設定）
           int pid = reserveNameBp(arg, 0, 0, false, false, false);
@@ -2029,6 +2040,7 @@ void runCommand(const std::string& line) {
       if (!g_session.isAttached()) { g_message = "対象が終了したためブレイクを設定できません"; return; }
       const Breakpoint* bp = g_session.breaks().add(addr);
       if (bp) {
+        g_jobBpOutcome = 1;
         std::string w = g_session.describe(addr);
         char buf[96]; snprintf(buf, sizeof(buf), "#%d ブレイク設定 0x%llx", bp->id, (unsigned long long)addr);
         g_message = std::string(buf) + (w.empty() ? "" : ("  " + w));
@@ -2039,6 +2051,7 @@ void runCommand(const std::string& line) {
   } else if (cmd == "bh") {
     if (!g_session.isAttached()) { g_message = "先に attach してください"; return; }
     evalAsync(arg, [arg](bool ok, uint64_t addr, const std::string& eerr) {
+      g_jobBpOutcome = 0; // 設置できたら 1 に上げる
       if (!ok) {
         if (isUnresolvedSymError(eerr)) { // 未ロードのライブラリのシンボル → 予約（dlopen 後に HW ブレイク）
           int pid = reserveNameBp(arg, 1, 0, false, false, false);
@@ -2049,6 +2062,7 @@ void runCommand(const std::string& line) {
       if (!g_session.isAttached()) { g_message = "対象が終了したため HW ブレイクを設定できません"; return; }
       const Breakpoint* bp = g_session.breaks().addHw(addr);
       if (bp) {
+        g_jobBpOutcome = 1;
         g_session.syncHwBreaks(); // デバッグレジスタへ反映
         std::string w = g_session.describe(addr);
         char buf[96]; snprintf(buf, sizeof(buf), "#%d HW ブレイク設定 0x%llx", bp->id, (unsigned long long)addr);
@@ -2063,6 +2077,7 @@ void runCommand(const std::string& line) {
     if (!g_session.isAttached()) { g_message = "先に attach してください"; return; }
     bool hw = (cmd == "tbh");
     evalAsync(arg, [arg, hw](bool ok, uint64_t addr, const std::string& eerr) {
+      g_jobBpOutcome = 0; // 設置できたら 1 に上げる
       if (!ok) {
         if (isUnresolvedSymError(eerr)) { // 未ロード → 一度きりで予約
           int pid = reserveNameBp(arg, hw ? 1 : 0, 0, false, false, true);
@@ -2073,6 +2088,7 @@ void runCommand(const std::string& line) {
       if (!g_session.isAttached()) { g_message = "対象が終了したためブレイクを設定できません"; return; }
       const Breakpoint* bp = hw ? g_session.breaks().addHw(addr, true) : g_session.breaks().add(addr, true);
       if (bp) {
+        g_jobBpOutcome = 1;
         if (hw) g_session.syncHwBreaks();
         std::string w = g_session.describe(addr);
         char buf[96]; snprintf(buf, sizeof(buf), "#%d %s一度きりブレイク設定 0x%llx", bp->id, hw ? "HW " : "", (unsigned long long)addr);
@@ -2095,6 +2111,7 @@ void runCommand(const std::string& line) {
     }
     if (!onR && !onW) onW = true; // 既定は書込監視
     evalAsync(expr, [expr, size, onR, onW](bool ok, uint64_t addr, const std::string& eerr) {
+      g_jobBpOutcome = 0; // 設置できたら 1 に上げる
       if (!ok) {
         if (isUnresolvedSymError(eerr)) { // 未ロードのライブラリのシンボル → 予約（dlopen 後にウォッチ）
           int pid = reserveNameBp(expr, 2, size, onR, onW, false);
@@ -2106,6 +2123,7 @@ void runCommand(const std::string& line) {
       if (addr % (uint64_t)size != 0) { char m[96]; snprintf(m, sizeof(m), "アドレス 0x%llx は %d バイト境界に未整列", (unsigned long long)addr, size); g_message = m; return; }
       const Breakpoint* wp = g_session.breaks().addWatch(addr, size, onR, onW);
       if (wp) {
+        g_jobBpOutcome = 1;
         g_session.syncHwBreaks();
         const char* mode = (onR&&onW) ? "R/W" : onR ? "R" : "W";
         std::string nm = g_session.describe(addr);
@@ -2787,7 +2805,7 @@ void runCommand(const std::string& line) {
     const char* H[] = {
       "\x1b[36m― キー操作 ―\x1b[0m",
       "  \x1b[2m[実行制御]\x1b[0m",
-      "    c        継続",
+      "    c        継続（シンボル探索中に押すと「予約」＝張り終えてから再開。設置失敗/ESC 中止なら予約を取消し停止のまま）",
       "    s        ステップイン",
       "    n        ステップオーバ（call は戻り先にソフト一時ブレイク INT3/BRK を置いて飛ばす）",
       "    N        ステップオーバ（Shift+N。戻り先を HW ブレイク＝デバッグレジスタで張る。バッチは nh）",
@@ -3414,7 +3432,17 @@ void onKey(int c) {
     case 's': if (g_state == UiState::Stopped) { g_curAddr = 0; g_session.stepInto(); g_state = UiState::Running; render(); } break;
     case 'n': if (g_state == UiState::Stopped) { g_curAddr = 0; g_session.stepOver(); g_state = UiState::Running; render(); } break;
     case 'N': if (g_state == UiState::Stopped) { g_curAddr = 0; g_session.stepOverHw(); g_state = UiState::Running; render(); } break; // Shift+N: HW ブレイクで step-over
-    case 'c': if (g_state == UiState::Stopped) { g_curAddr = 0; g_session.cont(); g_state = UiState::Running; g_message.clear(); render(); } break;
+    case 'c':
+      if (g_jobRunning.load()) { // シンボル探索中: いま cont すると張り終える前に走り去る → 予約
+        if (g_state == UiState::Stopped) {
+          g_resumeReserved = true;
+          g_message = "c 予約: ブレイク設定の完了を待って再開します（成功時のみ。ESC で設定ごと中止）";
+          render();
+        }
+        break;
+      }
+      if (g_state == UiState::Stopped) { g_curAddr = 0; g_session.cont(); g_state = UiState::Running; g_message.clear(); render(); }
+      break;
     case 'b': if (g_state == UiState::Stopped && g_session.isAttached()) toggleBreakAtCursor(); break; // カーソル行のブレイクをトグル
     case 't': if (g_state == UiState::Stopped && g_session.isAttached()) toggleOneshotAtCursor(); break; // カーソル行に一度きりブレイク
     case 'm': if (g_state == UiState::Stopped && g_session.isAttached()) annotateAtCursor(); break;   // カーソル行に func<16進> シンボルを登録／編集
@@ -3887,13 +3915,23 @@ int main(int argc, char** argv) {
       if (g_jobThread.joinable()) g_jobThread.join();
       g_jobRunning = false;
       g_jobShowing = false;
-      if (!g_jobOk && g_jobCancel.load()) {
+      g_jobBpOutcome = -1; // 既定: このジョブは bp 設置系でない（ラムダが 0/1 に上書きする）
+      bool jobCancelled = (!g_jobOk && g_jobCancel.load());
+      if (jobCancelled) {
         g_message = "中止しました"; // ユーザが ESC で打ち切った
       } else {
         auto apply = std::move(g_jobApply);
         if (apply) apply(g_jobOk, g_jobAddr, g_jobErr);
       }
       g_jobApply = nullptr;
+      // c 予約の決着: 要求が成功し対象がまだ停止中なら再開。失敗/中止/脱落なら取消＋理由表示。
+      if (g_resumeReserved) {
+        g_resumeReserved = false;
+        if (!g_session.isAttached())          g_message = "c 予約取消: 対象が終了しました";
+        else if (g_state != UiState::Stopped) g_message = "c 予約取消: 停止状態が変わりました";
+        else if (!g_jobOk || g_jobBpOutcome == 0) g_message = "c 予約取消（設定できず停止のまま）: " + g_message;
+        else { g_curAddr = 0; g_session.cont(); g_state = UiState::Running; g_message = "ブレイク設定完了 → 再開しました"; }
+      }
       render();
     }
     else if (e.kind == Event::Stopped) {
@@ -3905,7 +3943,13 @@ int main(int argc, char** argv) {
         applyPendingBreakpoints();
         applyPendingNameBreakpoints(); // 未ロードだったライブラリのシンボル予約を、載った瞬間に張る
         g_session.cont();
-      } else if (onStoppedEvent()) { resetViewOnStop(); render(); } // auto 継続中（false）は描画せず次の停止を待つ
+      } else if (onStoppedEvent()) { // auto 継続中（false）は描画せず次の停止を待つ
+        if (g_resumeReserved) { // 予約待ちの間に別の確定停止（non-stop の別スレッド等）→ 走らせず様子を見せる
+          g_resumeReserved = false;
+          g_message += (g_message.empty() ? "" : "  ") + std::string("(c 予約は新たな停止で取消)");
+        }
+        resetViewOnStop(); render();
+      }
     }
     else if (e.kind == Event::TargetExited) {
       g_session.detach(); // 片付け（死んだ task への操作は無害に失敗する）
