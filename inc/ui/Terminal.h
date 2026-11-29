@@ -19,6 +19,11 @@ public:
   void enter();   // raw + 代替画面 + カーソル非表示 + マウス通知
   void leave();   // 元に戻す（冪等）
 
+  // IME を半角（ASCII 可能なレイアウト）へ一度切り替える（best-effort。固定はしない）。
+  // 起動時と、ブレイク等で停止＝待ち状態に入った各時点で呼び、うっかり IME ON のまま
+  // 「:」を押して全角「：」になってメニューに入れない事故を防ぐ。GUI セッションが無ければ無害に失敗。
+  void imeToAscii();
+
   void setMouse(bool on); // マウス通知（SGR 1000/1002/1006）を実行中に ON/OFF。OFF 中は端末標準のドラッグ選択が戻る
   bool mouseOn() const { return mouse_; }
 
