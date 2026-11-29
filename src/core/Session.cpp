@@ -1020,13 +1020,20 @@ std::string Session::syscallAtStop() {
     return out;
   };
   // mach_msg_header_t を読む: msgh_bits 分解・id・ポート、COMPLEX ならディスクリプタも解析。
+  // 注意: これはあくまで $rdi 構造体の中身。実際の転送サイズは引数 send_size/rcv_size の方であり、
+  // 構造体の msgh_size は送信長としてはカーネルに使われない（カーネルは引数でコピー長を決め、
+  // msgh_size は send_size で上書きする）。そのため msgh_size= と明示し、受信（SEND ビット無し）の
+  // ときは構造体が呼び出し前＝未初期化なので中身を解釈しない（丸ごとゴミになるのを防ぐ）。
   auto machHeader = [&](uint64_t p) -> std::string {
     char hx[24]; snprintf(hx, sizeof(hx), "0x%llx", (unsigned long long)p);
     if (!p) return "NULL";
+    uint64_t opt = a.syscallArgReg(stopState_.data(), 1); // mach_msg*_trap の option は arg1
+    if (!(opt & MACH_SEND_MSG))                            // 純粋受信: このバッファは復路で充填される
+      return std::string(hx) + " (受信バッファ: 返り時に充填)";
     uint32_t h[6] = {}; // bits,size,remote,local,voucher,id
     if (!target_.readMemory(p, h, sizeof(h))) return hx;
-    char buf[160];
-    snprintf(buf, sizeof(buf), "%s {id=%d size=%u %s rport=%s lport=%s}", hx, (int)h[5], h[1],
+    char buf[176];
+    snprintf(buf, sizeof(buf), "%s {id=%d msgh_size=%u %s rport=%s lport=%s}", hx, (int)h[5], h[1],
              decMsghBits(h[0]).c_str(), decPortName(h[2]).c_str(), decPortName(h[3]).c_str());
     std::string out = buf;
 
