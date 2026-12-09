@@ -2293,6 +2293,17 @@ void runCommand(const std::string& line) {
           for (int k = 15; k >= 0; k--) { snprintf(hx, sizeof(hx), "%02x", vr.bytes[k]); hex += hx; } // 上位→下位で読める向きに
           char b[96]; snprintf(b, sizeof(b), "%-6s = %s", vr.name.c_str(), hex.c_str());
           g_output.push_back(b);
+          // float/double としての解釈も併記（bytes は下位→上位＝リトルエンディアンそのまま）。
+          if (vr.bytes.size() >= 16) {
+            double d[2]; float f[4];
+            std::memcpy(d, vr.bytes.data(), 16);
+            std::memcpy(f, vr.bytes.data(), 16);
+            char fb[200];
+            snprintf(fb, sizeof(fb),
+                     "         f64=[%.17g, %.17g]  f32=[%.9g, %.9g, %.9g, %.9g]",
+                     d[0], d[1], (double)f[0], (double)f[1], (double)f[2], (double)f[3]);
+            g_output.push_back(fb);
+          }
         }
         if (g_output.empty()) { g_message = "不明なベクタレジスタ: " + a; g_outputTitle.clear(); }
         return;
