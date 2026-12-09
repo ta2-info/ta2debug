@@ -526,26 +526,58 @@ std::vector<std::string> computeBacktrace(bool color, bool fast = false) {
           }
         }
       }
+      // (b'') x86 のプロローグ途中（push %rbp は済んだが mov %rsp,%rbp が未実行）。この間は rbp が
+      //       まだ呼び出し元のもので、戻りアドレスは push した分だけずれた [sp+preFrameOff] にある
+      //       （入口=[sp] とは位置が違う）。FRAME ルール（[rbp+8]）だと 1 段飛ぶ。フレーム確立命令
+      //       mov %rsp,%rbp を探し、それが pc 以降（未実行）なら未確立と判定し、実行済みの push 分を
+      //       preFrameOff に積む。frameless 関数は mov %rsp,%rbp を持たないので誤発火しない。
+      uint64_t preFrameOff = 0; bool preFrame = false;
+      if (hasEnc && !atEntry && a.retAddrAtEntryOnStack()) {
+        uint64_t fn = fstart;
+        if (const Image* eim = g_session.images().byAddress(regs.pc))
+          if (const Symbol* s = g_session.symbols().byAddress(*eim, regs.pc)) fn = s->addr;
+        if (fn < regs.pc && regs.pc - fn <= 64) {
+          uint8_t buf[64] = {};
+          size_t len = sizeof(buf);
+          if (g_session.target().readMemory(fn, buf, len)) {
+            g_session.breaks().maskInto(fn, buf, len);
+            uint64_t pushed = 0, fpEstAddr = 0;
+            for (const Insn& in : dis.disasm(buf, len, fn, 16)) {
+              bool setsFp = in.mnemonic.rfind("mov", 0) == 0 &&
+                            in.opStr.find("rbp") != std::string::npos &&
+                            in.opStr.find("rsp") != std::string::npos;
+              if (setsFp) { fpEstAddr = in.address; break; }          // フレーム確立命令
+              if (in.address < regs.pc && in.mnemonic.rfind("push", 0) == 0) pushed += 8; // 実行済みの push
+            }
+            if (fpEstAddr && regs.pc <= fpEstAddr) { preFrame = true; preFrameOff = pushed; } // mov 未実行
+          }
+        }
+      }
       // (d) エピローグ: PC が ret 命令上にある。pop %rbp / ldp x29,x30 が済んでいて rbp/x29 は
       //     既に呼び出し元のものになっており、戻り先は [sp](x86)／LR(arm64) にある。ここで FRAME
       //     ルール（CFI の RBP フレーム規則や fp 連鎖）を当てると「現関数の呼び出し元」を 1 段
       //     飛ばして欠落させる。ret 上なら [sp]/LR が確実な戻り先なので、入口と同じ経路で 1 段復元する。
       bool atReturn = addrIsCode(regs.pc) && kindAtPc(regs.pc) == InsnKind::Return;
-      bool certain = !addrIsCode(regs.pc) || atEntry || atReturn; // (a)(b)(d): [sp]/LR は確実に戻り先
+      bool certain = !addrIsCode(regs.pc) || atEntry || atReturn || preFrame; // (a)(b)(b'')(d): [sp]/LR は確実に戻り先
       bool stub = addrIsCode(regs.pc) && !hasEnc;                           // (c): スタブ/サンク疑い
       if (certain || stub) {
+        uint64_t spOff = preFrame ? preFrameOff : 0; // 戻りアドレスの sp からのオフセット（x86 プロローグ途中のみ非 0）
         uint64_t ret = 0;
         if (a.retAddrAtEntryOnStack()) {
           uint64_t top = 0;
-          if (g_session.target().readMemory(regs.sp, &top, sizeof(top))) ret = top;
+          if (g_session.target().readMemory(regs.sp + spOff, &top, sizeof(top))) ret = top;
         } else ret = regs.lr;
         // (c) は確証が無いので「call/bl 直後らしさ」で誤検出を弾く。(a)(b) は addrIsCode で足りる。
         bool ok = certain ? addrIsCode(ret) : addrIsCallReturn(dis, ret);
         if (ok) {
-          if (a.retAddrAtEntryOnStack()) regs.sp += 8; // 戻り先をポップした後の sp
-          regs.pc = ret;                               // fp は据え置き（＝呼び出し元フレーム）
-          const char* via = a.retAddrAtEntryOnStack() ? "[sp]" : "lr";
-          pendingNote = note((std::string(atReturn ? "← ret 位置: " : "← ") + via + " から復元").c_str());
+          if (a.retAddrAtEntryOnStack()) regs.sp += spOff + 8; // 戻り先をポップした後の sp
+          regs.pc = ret;                                       // fp は据え置き（＝呼び出し元フレーム）
+          std::string via = a.retAddrAtEntryOnStack() ? "[sp]" : "lr";
+          std::string reason;
+          if (preFrame) { char o[24]; snprintf(o, sizeof(o), "[sp+0x%llx]", (unsigned long long)spOff); reason = std::string("← プロローグ途中: ") + o + " から復元"; }
+          else if (atReturn) reason = "← ret 位置: " + via + " から復元";
+          else reason = "← " + via + " から復元";
+          pendingNote = note(reason.c_str());
           scanBase = regs.sp;
           continue;
         }
