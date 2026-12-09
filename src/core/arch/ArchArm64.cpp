@@ -217,6 +217,20 @@ public:
     return InsnKind::Other;
   }
 
+  // stp x29,x30,[sp,...]（フレームレコード退避。offset/pre-index/post-index いずれも可）。
+  // 直後に mov x29,sp / add x29,sp,#imm（FP を立てる）が続けば 2、無ければ 1。即値はイメージ毎に
+  // 変わるので生バイト一致ではなく、逆アセンブル済みのレジスタ名で判定する。
+  int functionPrologueInsns(const std::string* m, const std::string* o,
+                            size_t n, size_t i) const override {
+    auto has = [](const std::string& s, const char* k) { return s.find(k) != std::string::npos; };
+    if (i >= n) return 0;
+    if (m[i] != "stp" || !has(o[i], "x29") || !has(o[i], "x30") || !has(o[i], "sp")) return 0;
+    if (i + 1 < n && (m[i+1] == "mov" || m[i+1] == "add") && has(o[i+1], "x29") && has(o[i+1], "sp"))
+      return 2;
+    return 1;
+  }
+  uint64_t functionAlignment() const override { return 4; } // arm64 は命令長 4
+
 private:
   static const arm_thread_state64_t* cst(const void* p) { return reinterpret_cast<const arm_thread_state64_t*>(p); }
   static arm_thread_state64_t* mut(void* p) { return reinterpret_cast<arm_thread_state64_t*>(p); }

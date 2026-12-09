@@ -156,6 +156,19 @@ public:
   // --- 命令分類（Disassembler が capstone の汎用グループで call/ret を判定して渡す） ---
   virtual InsnKind classify(const std::string& mnemonic, bool isCallGroup, bool isRetGroup) const = 0;
 
+  // --- 関数プロローグ（フレーム構築）判定: 関数サイズ推定で関数境界を探すのに使う ---
+  // 逆アセンブル済み命令列（ニーモニック mnem[] とオペランド ops[] を count 本）の index i が
+  // 「フレームポインタを立てる定型プロローグ」の先頭なら、それを構成する命令数を返す。違えば 0。
+  //   x86_64: push %rbp ; mov %rsp,%rbp            → 2
+  //   arm64 : stp x29,x30,[sp,...] [; mov/add x29,sp] → 1 または 2
+  // Disassembler(Insn) へ依存しないよう文字列で受ける（capstone 型を Arch に出さない方針）。
+  // AT&T/Intel 両記法で動くよう前方一致・部分一致で判定する。
+  virtual int functionPrologueInsns(const std::string* mnem, const std::string* ops,
+                                    size_t count, size_t i) const = 0;
+  // 関数先頭のアライメント境界（この倍数のアドレスだけを関数開始候補とみなす。誤検出抑制用）。
+  //   x86_64: 16 / arm64: 4（命令長が常に 4）。
+  virtual uint64_t functionAlignment() const = 0;
+
   // --- ファクトリ ---
   // ビルドされたホストアーキの実装を返す（必ず 1 つ返る）。
   static std::unique_ptr<Arch> createForHost();

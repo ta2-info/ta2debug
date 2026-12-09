@@ -294,6 +294,17 @@ public:
     return InsnKind::Other;
   }
 
+  // push %rbp ; mov %rsp,%rbp （AT&T:"pushq"/"movq"、Intel:"push"/"mov" のどちらでも拾う）
+  int functionPrologueInsns(const std::string* m, const std::string* o,
+                            size_t n, size_t i) const override {
+    auto has = [](const std::string& s, const char* k) { return s.find(k) != std::string::npos; };
+    if (i + 1 >= n) return 0;
+    if (m[i].rfind("push", 0) != 0 || !has(o[i], "rbp")) return 0;           // push %rbp
+    if (m[i+1].rfind("mov", 0) != 0 || !has(o[i+1], "rbp") || !has(o[i+1], "rsp")) return 0; // mov %rsp,%rbp
+    return 2;
+  }
+  uint64_t functionAlignment() const override { return 16; }
+
 private:
   static const x86_thread_state64_t* cst(const void* p) { return reinterpret_cast<const x86_thread_state64_t*>(p); }
   static x86_thread_state64_t* mut(void* p) { return reinterpret_cast<x86_thread_state64_t*>(p); }
