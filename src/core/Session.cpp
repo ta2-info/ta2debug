@@ -641,6 +641,43 @@ std::vector<std::string> Session::whatIs(uint64_t addr) {
     return std::string();
   };
 
+  // p が vtable らしいか（先頭から連続して関数＝__text を指すワードが続く）。count に連続数。
+  // さらに p がモジュールの読み取り専用データ（__DATA_CONST/__const/__DATA）にあることを要求して
+  // スタック/ヒープ上の偶然の並びを弾く（vtable は必ずイメージの const データに置かれる）。
+  auto looksLikeVtable = [&](uint64_t p, int& count) -> bool {
+    count = 0;
+    const Image* iv = images_.byAddress(p);
+    const Section* vs = iv ? iv->sectionAt(p) : nullptr;
+    bool vdata = vs && (vs->name == "__const" || vs->seg == "__DATA" || vs->seg == "__DATA_CONST");
+    if (!vdata) return false;
+    for (int i = 0; i < 4; i++) {
+      uint64_t q = 0;
+      if (!target_.readMemory(p + (uint64_t)i * 8, &q, 8) || !q || !isCode(q)) break;
+      count++;
+    }
+    return count >= 2;
+  };
+  // vtable p から「クラス名」を作る。実シンボル "vtable for X" があれば X、無ければ合成名
+  // CPP<16進オフセット>（オフセットはイメージ先頭からの unslid 値＝slide 非依存なので、同一クラスの
+  // 別オブジェクトでも・再実行でも同じ名前になる）。イメージ外（JIT 等）は CPP@0x<絶対アドレス>。
+  auto classNameForVtable = [&](uint64_t p) -> std::string {
+    const Image* iv = images_.byAddress(p);
+    if (iv) {
+      // オブジェクトが持つ vptr は vtable シンボル先頭+0x10（Itanium ABI: offset-to-top + typeinfo
+      // の 2 ワードの後ろ）を指す。シンボルはサイズを持たないので、直近下方シンボルが "vtable for X"
+      // で p がその近傍（vtable 内）なら、その X を採る。
+      const Symbol* s = symbols_.byAddress(*iv, p);
+      if (s && (p - s->addr) < 0x400) {
+        std::string dn = symbols_.displayName(*s);
+        if (dn.rfind("vtable for ", 0) == 0) return dn.substr(std::string("vtable for ").size());
+      }
+      char nb[32]; snprintf(nb, sizeof(nb), "CPP%llx", (unsigned long long)(p - iv->loadAddr));
+      return nb;
+    }
+    char nb[40]; snprintf(nb, sizeof(nb), "CPP@0x%llx", (unsigned long long)p);
+    return nb;
+  };
+
   const Image* img = images_.byAddress(addr);
   RegionInfo reg; bool haveReg = regionOf(addr, reg);
 
@@ -729,21 +766,26 @@ std::vector<std::string> Session::whatIs(uint64_t addr) {
         shown = (dv.empty() ? "" : ("  " + dv)) + (isCode(v) ? "  （関数ポインタ?）" : "");
       }
       push("値(*addr)", std::string(vb) + shown);
+
+      // C++ オブジェクト推定: 先頭ワード *addr が vtable を指していれば、この領域は C++ オブジェクト。
+      // vtable のイメージ先頭オフセットで合成クラス名 CPP<offset> を付ける（RTTI/シンボルが無くても、
+      // 同じクラスのオブジェクトは同じ vtable → 同じ名前になり「同一クラスだ」と識別できる）。
+      int vt = 0;
+      if (looksLikeVtable(v, vt)) {
+        std::string cls = classNameForVtable(v);
+        const Image* iv = images_.byAddress(v);
+        char db[192];
+        snprintf(db, sizeof(db), "C++ オブジェクト（class %s）  vtable=0x%llx%s%s（先頭 %d 個以上が関数）",
+                 cls.c_str(), (unsigned long long)v, iv ? " @" : "", iv ? iv->name.c_str() : "", vt);
+        push("推定", db);
+      }
     }
-    // vtable 候補: const/data 上で先頭数ワードが連続して関数（__text）を指すか。
-    const Section* sc2 = img ? img->sectionAt(addr) : nullptr;
-    bool dataish = sc2 && (sc2->name == "__const" || sc2->seg == "__DATA" || sc2->seg == "__DATA_CONST");
-    if (dataish) {
-      int codePtrs = 0;
-      for (int i = 0; i < 4; i++) {
-        uint64_t p = 0;
-        if (!target_.readMemory(addr + (uint64_t)i * 8, &p, 8) || !p || !isCode(p)) break;
-        codePtrs++;
-      }
-      if (codePtrs >= 2) {
-        char cb[80]; snprintf(cb, sizeof(cb), "vtable 候補（先頭 %d 個以上が関数を指す）", codePtrs);
-        push("推定", cb);
-      }
+    // addr 自身が vtable（先頭数ワードが連続して関数を指す）なら、そのクラス名も出す。
+    int selfVt = 0;
+    if (looksLikeVtable(addr, selfVt)) {
+      std::string cls = classNameForVtable(addr);
+      char cb[128]; snprintf(cb, sizeof(cb), "C++ vtable（class %s・先頭 %d 個以上が関数を指す）", cls.c_str(), selfVt);
+      push("推定", cb);
     }
   }
   return out;
