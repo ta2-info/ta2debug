@@ -526,7 +526,12 @@ std::vector<std::string> computeBacktrace(bool color, bool fast = false) {
           }
         }
       }
-      bool certain = !addrIsCode(regs.pc) || atEntry; // (a)(b): [sp] は確実に戻り先
+      // (d) エピローグ: PC が ret 命令上にある。pop %rbp / ldp x29,x30 が済んでいて rbp/x29 は
+      //     既に呼び出し元のものになっており、戻り先は [sp](x86)／LR(arm64) にある。ここで FRAME
+      //     ルール（CFI の RBP フレーム規則や fp 連鎖）を当てると「現関数の呼び出し元」を 1 段
+      //     飛ばして欠落させる。ret 上なら [sp]/LR が確実な戻り先なので、入口と同じ経路で 1 段復元する。
+      bool atReturn = addrIsCode(regs.pc) && kindAtPc(regs.pc) == InsnKind::Return;
+      bool certain = !addrIsCode(regs.pc) || atEntry || atReturn; // (a)(b)(d): [sp]/LR は確実に戻り先
       bool stub = addrIsCode(regs.pc) && !hasEnc;                           // (c): スタブ/サンク疑い
       if (certain || stub) {
         uint64_t ret = 0;
@@ -539,8 +544,8 @@ std::vector<std::string> computeBacktrace(bool color, bool fast = false) {
         if (ok) {
           if (a.retAddrAtEntryOnStack()) regs.sp += 8; // 戻り先をポップした後の sp
           regs.pc = ret;                               // fp は据え置き（＝呼び出し元フレーム）
-          pendingNote = a.retAddrAtEntryOnStack() ? note("← [sp] から復元")
-                                                  : note("← lr から復元");
+          const char* via = a.retAddrAtEntryOnStack() ? "[sp]" : "lr";
+          pendingNote = note((std::string(atReturn ? "← ret 位置: " : "← ") + via + " から復元").c_str());
           scanBase = regs.sp;
           continue;
         }
