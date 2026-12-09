@@ -27,6 +27,21 @@
 
 namespace ta2 {
 
+// 関数サイズ推定の結果（:fnsize）。先頭/末尾は実行時アドレス。size = end - start。
+// 推定なので正確さは method/note に添える（厳密境界が取れた場合と、プロローグ走査で
+// 近似した場合を区別する）。ok=false のときは note に理由。
+struct FuncExtent {
+  bool ok = false;
+  uint64_t start = 0;      // 推定した関数先頭（実アドレス）
+  uint64_t end = 0;        // 推定した関数末尾（最後の命令の次。末尾パディングは除外済み）
+  uint64_t size = 0;       // end - start
+  uint64_t rawEnd = 0;     // パディング除外前の境界（参考）
+  std::string name;        // 先頭シンボル名（あれば）
+  std::string image;       // 所属イメージ名
+  std::string method;      // 推定根拠（"隣接シンボル差分" / "プロローグ走査" など）
+  std::string note;        // 補足（パディング除外量、FPO 警告、失敗理由 など）
+};
+
 class Session {
 public:
   explicit Session(EventQueue& queue)
@@ -118,6 +133,10 @@ public:
   // シンボル/vtable、イメージ外なら VM リージョンの保護と user_tag（スタック/ヒープ）＋スレッド
   // 突き合わせ、さらにポインタ先（関数ポインタ/vtable 候補）まで層構造で説明する。停止中に呼ぶ。
   std::vector<std::string> whatIs(uint64_t addr);
+  // 関数サイズ（バイト数）の推定（:fnsize）。addr を含む関数の先頭/末尾/サイズを返す。
+  // 先頭は直近シンボル、末尾は「隣接シンボル差分」と「次のフレーム構築プロローグまで走査」の
+  // うち内側を採り、末尾パディング（nop/int3 等）を除外する。停止中（メモリ読取可）に呼ぶ。
+  FuncExtent estimateFuncSize(uint64_t addr);
   // 関数名だけを短く（"func" / "func+0xNN"）。無ければイメージ名。call 先注記用。
   std::string symbolName(uint64_t addr);
   // 停止位置が syscall/svc 命令なら、これから呼ぶシステムコールを解析して

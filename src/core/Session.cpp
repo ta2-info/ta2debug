@@ -494,6 +494,102 @@ std::string Session::describe(uint64_t addr) {
   return s;
 }
 
+// 関数サイズ推定（:fnsize）。詳細はヘッダのコメント参照。
+FuncExtent Session::estimateFuncSize(uint64_t addr) {
+  FuncExtent r;
+  const Image* img = images_.byAddress(addr);
+  if (!img) { r.note = "アドレスがどのイメージにも属しません（スタック/ヒープ等）"; return r; }
+  r.image = img->name;
+
+  // 末尾の上限＝そのコードセクション終端（無ければ __TEXT の textSize 終端）。
+  uint64_t secEnd = 0;
+  if (const Section* sec = img->sectionAt(addr)) secEnd = sec->vmaddr + img->slide + sec->vmsize;
+  else if (img->textSize)                        secEnd = img->loadAddr + img->textSize;
+
+  // 走査の起点（アンカー）＝直近シンボル（addr 以下で最も近い）。無ければ addr。
+  // アンカーから前方へ逆アセンブルし、見つけた各プロローグ先頭を「関数境界」として並べ、
+  // addr を含む区間 [containingStart, 次境界) を関数とみなす。これでシンボルが疎（stripped で
+  // 関数名が無い等）でも、アンカーより先にある無名関数を正しく切り出せる。
+  const auto& syms = symbols_.forImage(*img);   // addr 昇順
+  const Symbol* anchorSym = symbols_.byAddress(*img, addr);
+  uint64_t anchor = anchorSym ? anchorSym->addr : addr;
+  if (!anchorSym) r.note = "先頭シンボル不明（アドレスから推定）。";
+
+  // 走査範囲上限: セクション終端（無ければ 128KB 窓）。シンボル差分はこの後に別途考慮する。
+  uint64_t scanEnd = secEnd;
+  if (!scanEnd || scanEnd <= anchor) scanEnd = anchor + 0x20000;
+  size_t cap = (size_t)(scanEnd - anchor);
+  if (cap > 0x20000) cap = 0x20000;             // 安全上限 128KB
+  std::vector<uint8_t> code(cap);
+  if (!target_.readMemory(anchor, code.data(), cap)) { r.note += "コード読取に失敗しました"; return r; }
+  bps_.maskInto(anchor, code.data(), cap);       // SW ブレイク(INT3/BRK)を元命令へ戻す（誤判定防止）
+
+  Disassembler dis(target_.arch());
+  auto insns = dis.disasm(code.data(), cap, anchor, 200000);
+  std::vector<std::string> mnem, ops;
+  mnem.reserve(insns.size()); ops.reserve(insns.size());
+  for (auto& in : insns) { mnem.push_back(in.mnemonic); ops.push_back(in.opStr); }
+  const size_t n = insns.size();
+  const uint64_t align = target_.arch().functionAlignment();
+
+  // プロローグ境界を収集（アンカー自身を境界 0 とする）。
+  std::vector<uint64_t> bounds; bounds.push_back(anchor);
+  int headPro = n ? target_.arch().functionPrologueInsns(mnem.data(), ops.data(), n, 0) : 0;
+  for (size_t i = (headPro ? (size_t)headPro : 1); i < n; i++) {
+    if (!target_.arch().functionPrologueInsns(mnem.data(), ops.data(), n, i)) continue;
+    uint64_t a = insns[i].address;
+    if (align && (a % align) != 0) continue;     // 関数先頭は整列しているはず（関数内の偶然一致を除外）
+    if (a != bounds.back()) bounds.push_back(a);
+  }
+
+  // addr を含む区間を選ぶ: start = addr 以下で最大の境界、proEnd = その次の境界（あれば）。
+  uint64_t start = anchor, proEnd = 0;
+  for (size_t i = 0; i < bounds.size(); i++) {
+    if (bounds[i] <= addr) start = bounds[i];
+    else { proEnd = bounds[i]; break; }
+  }
+  r.start = start;
+  // start ちょうどにシンボルがあればその名前を採る（無名関数なら空）。
+  if (const Symbol* ss = symbols_.byAddress(*img, start)) if (ss->addr == start) r.name = symbols_.displayName(*ss);
+
+  // 次シンボル（start より大きい最小アドレス）。末尾の強い上限。
+  uint64_t nextSym = 0;
+  for (const auto& sy : syms) if (sy.addr > start && (!nextSym || sy.addr < nextSym)) nextSym = sy.addr;
+
+  // 末尾＝隣接シンボル差分 と プロローグ走査 の内側を採る。
+  uint64_t end = 0;
+  if (nextSym) { end = nextSym; r.method = "隣接シンボル差分"; }
+  if (proEnd && (!end || proEnd < end)) {
+    end = proEnd;
+    r.method = nextSym ? "プロローグ走査（シンボル境界より内側）" : "プロローグ走査";
+  }
+  if (!end) { end = (anchor + cap < scanEnd ? anchor + cap : scanEnd); r.method = "セクション終端（境界情報なし）"; }
+  r.rawEnd = end;
+
+  // 末尾パディング（関数間の整列 nop/int3 等）を除外し、最後の実命令の次までに縮める。
+  // x86 の多バイト nop は capstone で "nop"/"nopw"/"nopl"/"nopq" になるので前方一致で拾う。
+  uint64_t trimmed = start;
+  for (size_t i = 0; i < n; i++) {
+    uint64_t a = insns[i].address, aend = a + insns[i].size;
+    if (a < start) continue;
+    if (aend > end) break;
+    const std::string& m = mnem[i];
+    bool pad = insns[i].data || m.rfind("nop", 0) == 0 ||
+               m == "int3" || m == "ud2" || m == "hlt" || m == "udf" || m == "brk";
+    if (!pad) trimmed = aend;                    // 実命令ならここまでを採用
+  }
+  if (trimmed > start && trimmed < end) end = trimmed; // パディング量は rawEnd との差で表現（表示側が出す）
+
+  // FPO 警告: 先頭にフレーム構築が無い（leaf/最適化）とプロローグ走査が次関数まで伸びうる。
+  if (start == anchor && !headPro && r.method.rfind("プロローグ", 0) == 0) {
+    r.note += (r.note.empty() ? "" : " ");
+    r.note += "先頭にフレーム構築が無く（leaf/FPO か）、走査が過大になっている可能性。";
+  }
+
+  r.end = end; r.size = (end > start) ? end - start : 0; r.ok = true;
+  return r;
+}
+
 bool Session::regionOf(uint64_t addr, RegionInfo& out) {
   task_t task = target_.task();
   if (!task) return false;

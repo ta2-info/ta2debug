@@ -2207,6 +2207,41 @@ void runCommand(const std::string& line) {
       g_outputTitle = lines.front();
       g_output.assign(lines.begin() + 1, lines.end());
     });
+  } else if (cmd == "fnsize" || cmd == "funcsize" || cmd == "fsize") {
+    // 関数サイズ（バイト数）の推定。式省略時は選択カーソル／現在 PC の関数。
+    if (!g_session.isAttached()) { g_message = "先に attach してください"; return; }
+    if (g_state != UiState::Stopped) { g_message = "fnsize は停止中のみ（メモリを調べます）"; return; }
+    auto show = [](uint64_t addr) {
+      FuncExtent e = g_session.estimateFuncSize(addr);
+      if (!e.ok) { g_message = "関数サイズを推定できません: " + e.note; return; }
+      char who[96];
+      if (!e.name.empty()) snprintf(who, sizeof(who), "%s!%s", e.image.c_str(), e.name.c_str());
+      else                 snprintf(who, sizeof(who), "%s 0x%llx", e.image.c_str(), (unsigned long long)e.start);
+      char t[192];
+      snprintf(t, sizeof(t), "関数サイズ推定: %s = %llu バイト (0x%llx)",
+               who, (unsigned long long)e.size, (unsigned long long)e.size);
+      g_outputTitle = t;
+      g_output.clear();
+      char l[160];
+      snprintf(l, sizeof(l), "  範囲: 0x%llx .. 0x%llx", (unsigned long long)e.start, (unsigned long long)e.end);
+      g_output.push_back(l);
+      if (e.rawEnd > e.end) { // 末尾パディングを除外した分、次関数境界までの span も併記
+        uint64_t span = e.rawEnd - e.start, pad = e.rawEnd - e.end;
+        char r2[160];
+        snprintf(r2, sizeof(r2), "  次境界まで: %llu バイト (0x%llx)  （末尾パディング %llu バイト込み）",
+                 (unsigned long long)span, (unsigned long long)span, (unsigned long long)pad);
+        g_output.push_back(r2);
+      }
+      g_output.push_back("  根拠: " + e.method);
+      if (!e.note.empty()) g_output.push_back("  注意: " + e.note);
+    };
+    std::string a = trimStr(arg);
+    if (a.empty()) { show(g_curAddr ? g_curAddr : g_session.stopPc()); }
+    else evalAsync(a, [show](bool ok, uint64_t addr, const std::string& eerr) {
+      if (!ok) { g_message = "式エラー: " + eerr; return; }
+      if (g_state != UiState::Stopped) { g_message = "fnsize は停止中のみ"; return; }
+      show(addr);
+    });
   } else if (cmd == "dis" || cmd == "disas" || cmd == "disassemble") {
     // 逆アセンブル画面（ペイン）を移動する。dis <式> でそのアドレスから、dis で現在 PC へ。
     // オーバレイ（ページャ）ではなく本体の逆アセンブル表示を動かす。以降 ↑↓/Ctrl+F で移動可。
@@ -2877,6 +2912,7 @@ void runCommand(const std::string& line) {
       "  :img / :libs               読込イメージ（ライブラリ）一覧",
       "  :seg [名前]                セグメント一覧",
       "  :what <式>                 アドレスの正体を推定（コード/データ/定数/スタック/ヒープ/vtable/関数ポインタ。セグメント・セクション・シンボルも）",
+      "  :fnsize [<式>]             関数サイズ(バイト数)を推定（省略で選択/現在PC）。隣接シンボル差分とプロローグ走査の内側を採り末尾パディング除外",
       "  :syms <ライブラリ> [絞込]   そのライブラリのシンボル一覧（省略で既定ライブラリ）。独自定義(注釈)も * 印で混在。対話は曖昧フィルタ・Tab 並び替え・Ctrl+E 独自定義の表示切替",
       "  :struct <型名>,<式>        指定アドレスのメモリを DWARF の型として展開表示（-g/dSYM 要。例: struct Point,$rsp）",
       "  :types [絞込]              DWARF の型名一覧（構造体/共用体/enum/typedef）。:struct と併用",
@@ -2941,7 +2977,7 @@ void runCommand(const std::string& line) {
 // コマンド名の TAB 補完（最初の語のみ。引数部では何もしない）。
 void completeCommand() {
   if (g_cmdline.find(' ') != std::string::npos) return;
-  static const char* CMDS[] = {"attach", "detach", "run", "runroot", "runasroot", "launch", "restart", "rerun", "auto", "sym", "what", "whatis", "quit", "p", "setmem", "memset", "wf", "rf", "intel", "atandt", "baseoff", "baseon", "dr", "dis", "libs", "syms", "uselib", "b", "bh", "tb", "tbh", "bl", "be", "bedit", "bd", "bt",
+  static const char* CMDS[] = {"attach", "detach", "run", "runroot", "runasroot", "launch", "restart", "rerun", "auto", "sym", "what", "whatis", "fnsize", "funcsize", "fsize", "quit", "p", "setmem", "memset", "wf", "rf", "intel", "atandt", "baseoff", "baseon", "dr", "dis", "libs", "syms", "uselib", "b", "bh", "tb", "tbh", "bl", "be", "bedit", "bd", "bt",
                                "w", "reg", "x", "map", "img", "seg", "help", "ann", "memo", "unann", "anns", "struct", "types", "scwatch", "scstop", "mouse"};
   std::vector<std::string> cands;
   for (const char* c : CMDS)
