@@ -314,6 +314,8 @@ ta2debug はこれを**通常のブレイク停止と同じ**ように扱い、�
 - **syscall 事前解析** — 停止位置が `syscall`/`svc` 命令なら、これから呼ぶシステムコールを引数ごと解読して
   `→ syscall: write(1, 0x.., 14) "hi"` のように表示。ポインタ引数は参照先（C 文字列・バッファ）も展開し、
   フラグは記号化する（`O_*`, `PROT_*`, `MAP_*`, `R_OK/W_OK/X_OK`, `SEEK_*`, シグナル名 等）。
+  `sysctl`/`sysctlbyname` は **MIB 配列をドット名に翻訳**し（例 `{CTL_KERN,KERN_OSRELEASE}` → `"kern.osrelease"`）、
+  カーネルバージョンや CPU 数など主要 OID には意味も併記する。
   **Mach トラップ**も名前・引数・ポート権利で分解し、`mach_msg` は `msgh_bits` とディスクリプタ（port/ool/ool_ports）まで展開。
 - **スタブ解決** — PLT 相当の `__stubs` を間接シンボルテーブル経由で解決し、`symbol stub for: X` と表示。
   stub がすぐ `jmp` する場合でも呼び元の表示を保つ。
