@@ -109,6 +109,10 @@ public:
   virtual uint64_t syscallNumberReg(const void* threadState) const = 0;
   virtual uint64_t syscallArgReg(const void* threadState, int index) const = 0;
 
+  // 関数呼び出し直前の解析用。C 呼び出し規約の整数引数レジスタ（syscall ABI とは別物。
+  // x86:rdi,rsi,rdx,rcx,r8,r9 / arm64:x0..x7）。index 範囲外は 0。
+  virtual uint64_t callArgReg(const void* threadState, int index) const = 0;
+
   // --- レジスタ一覧（表示）と名前引き（式・setreg） ---
   virtual std::vector<RegValue> registers(const void* threadState) const = 0;
   virtual bool readRegisterByName(const void* threadState, const std::string& name, uint64_t& out) const = 0;

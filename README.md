@@ -192,6 +192,14 @@ backtrace:
 
 PC が間接 call/jmp（`callq *%rax`、`callq *-0x10(%rbp)`、`callq *off(%rip)`、`jmpq *%rax` など）のときは、その命令を実行しなくても**レジスタ（必要なら参照先メモリ）から飛び先を解決**し、行末に `; → 0x… <シンボル>` と補足表示する（既知のシンボルならアドレスとシンボルの両方。`jmp` 系も同じ。lldb の `-> 0x… symbol` 相当）。レジスタ経由はその値そのもの、メモリ経由は実効アドレスに入っているポインタが飛び先。
 
+PC が `call` 命令で、飛び先が**引数の意味が分かる既知関数**なら、実行前のレジスタから引数を読んで `; → dlsym(RTLD_DEFAULT, 0x.., "printf")` のように**引数の中身**を表示する（C 呼び出し規約の整数引数レジスタを参照。入力だけを対象にし、出力バッファ＝未初期化は出さない）。扱う種別は次のとおり:
+- **文字列引数**（`dlsym`/`strcmp`/`getenv`/`open`/`fopen`/`setenv`/`printf` 等）はポインタ先の C 文字列を展開。
+- **メモリ確保**（`malloc`/`calloc`/`realloc`/`valloc`/`aligned_alloc`/`posix_memalign`）はサイズを 10 進で表示（例 `malloc(1024)` / `calloc(8, 256)`）。
+- **メモリ操作**（`memcpy`/`memmove`/`memcmp`/`bzero` と FORTIFY の `__*_chk` 版）はサイズを、`memset` は**値とサイズ**を表示（例 `memset(0x.., 65 'A', 100)`）。
+- `dlsym` のハンドルが擬似定数なら `RTLD_DEFAULT`/`RTLD_NEXT`/`RTLD_SELF`/`RTLD_MAIN_ONLY` と記号化。
+
+PLT スタブ越しの呼び出しも解決する。
+
 ### 参照
 | コマンド | 説明 |
 |----------|------|
