@@ -135,6 +135,7 @@ std::vector<int> g_symsLineSym;        // g_output の各行が g_symsHits の�
 int g_symsSel = 0;                     // 選択中シンボル（g_symsHits の索引）。Enter でここにブレイク
 
 // auto（興味のある命令まで自動継続）。g_autoMask のビット: 1=call, 2=syscall, 4=ret。0 で無効。
+// ret 対象時は ret を介さない関数脱出（pop %rbp の次が ret でない＝末尾呼び出し等）でも止める。
 // 停止のたびに、現命令が該当すれば止め、そうでなければ自動で単一ステップを続ける。
 int g_autoMask = 0;
 long g_autoSteps = 0;              // 今回の auto で踏んだステップ数
@@ -148,6 +149,19 @@ InsnKind kindAtPc(uint64_t pc) {
   Disassembler dis(g_session.arch());
   auto in = dis.disasm(code, got, pc, 1);
   return in.empty() ? InsnKind::Other : in[0].kind;
+}
+
+// pc の命令がフレーム解体（pop %rbp / ldp x29,x30,…）で、かつ「直後の命令が ret でない」なら true。
+// 通常のエピローグ（pop %rbp ; retq）は ret 側で止まるので対象外。末尾呼び出し（pop %rbp ; jmp）など、
+// ret を介さず関数を抜ける出口を auto で捕まえるのに使う。次命令が読めない場合も「ret でない」とみなす。
+bool frameTeardownTailAt(uint64_t pc) {
+  uint8_t code[16] = {}; size_t got = 0;
+  if (!g_session.target().readMemory(pc, code, sizeof(code), &got) || !got) return false;
+  g_session.maskBreakpoints(pc, code, got);
+  Disassembler dis(g_session.arch());
+  auto in = dis.disasm(code, got, pc, 2);
+  if (in.empty() || !g_session.arch().isFrameTeardown(in[0].mnemonic, in[0].opStr)) return false;
+  return in.size() < 2 || in[1].kind != InsnKind::Return; // 次が ret でなければ出口とみなす
 }
 
 // レイアウト設定（l/L で切替、1/2/3 で表示切替、0 で全表示）
@@ -2893,6 +2907,7 @@ void runCommand(const std::string& line) {
       "    n        ステップオーバ（call は戻り先にソフト一時ブレイク INT3/BRK を置いて飛ばす）",
       "    N        ステップオーバ（Shift+N。戻り先を HW ブレイク＝デバッグレジスタで張る。バッチは nh）",
       "    a        auto: 次の call / syscall / ret の手前まで自動継続（= :auto all、Ctrl+C で中断）",
+      "             ret は末尾呼び出しの出口（pop %rbp の次が ret でない）でも止まる",
       "    R        再起動（:run した対象を同じ引数・同じアドレスで起動し直す）",
       "    Ctrl+C   実行中を割り込み停止 / auto 中は停止",
       "",
@@ -3565,17 +3580,22 @@ bool onStoppedEvent() {
     const Breakpoint* ub = g_session.breaks().userAt(pc);
     bool bpHit = ub && ub->enabled;
     InsnKind k = kindAtPc(pc);
+    // ret 対象のときは、ret を介さない関数脱出（pop %rbp の次が ret でない＝末尾呼び出し等）でも止める。
+    bool teardownTail = (g_autoMask & 4) && frameTeardownTailAt(pc);
     bool hit = (k == InsnKind::Call && (g_autoMask & 1)) ||
                (k == InsnKind::Syscall && (g_autoMask & 2)) ||
-               (k == InsnKind::Return && (g_autoMask & 4));
+               (k == InsnKind::Return && (g_autoMask & 4)) ||
+               teardownTail;
     if (!crash && !bpHit && !hit && ++g_autoSteps < kAutoMax) {
       g_session.stepInto(); g_state = UiState::Running; // まだ興味なし → さらに 1 命令
       return false;
     }
     int steps = (int)g_autoSteps; g_autoMask = 0; g_autoSteps = 0;
     if (!crash && !bpHit) {
-      const char* kind = k == InsnKind::Call ? "call" : k == InsnKind::Syscall ? "syscall" : k == InsnKind::Return ? "ret" : "上限";
-      char b[48]; snprintf(b, sizeof(b), "auto → %s で停止（%d 命令）", kind, steps);
+      const char* kind = teardownTail ? "pop rbp(ret を介さない関数脱出)"
+                       : k == InsnKind::Call ? "call" : k == InsnKind::Syscall ? "syscall"
+                       : k == InsnKind::Return ? "ret" : "上限";
+      char b[64]; snprintf(b, sizeof(b), "auto → %s で停止（%d 命令）", kind, steps);
       g_message = b;
     }
   }

@@ -231,6 +231,12 @@ public:
   }
   uint64_t functionAlignment() const override { return 4; } // arm64 は命令長 4
 
+  // ldp x29,x30,[sp,...]（フレームレコード復元。offset/pre-index/post-index いずれも）
+  bool isFrameTeardown(const std::string& m, const std::string& o) const override {
+    auto has = [](const std::string& s, const char* k) { return s.find(k) != std::string::npos; };
+    return m == "ldp" && has(o, "x29") && has(o, "x30") && has(o, "sp");
+  }
+
 private:
   static const arm_thread_state64_t* cst(const void* p) { return reinterpret_cast<const arm_thread_state64_t*>(p); }
   static arm_thread_state64_t* mut(void* p) { return reinterpret_cast<arm_thread_state64_t*>(p); }
