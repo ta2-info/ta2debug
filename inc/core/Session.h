@@ -143,6 +143,11 @@ public:
   // "write(1, 0x.., 14) \"hi\"" のように整形。ポインタ引数は参照先も表示。該当しなければ空。
   std::string syscallAtStop();
 
+  // 停止位置が call 命令で、飛び先 target が文字列を引数にとる既知関数（dlsym/strcmp 等）なら、
+  // 現在のレジスタから文字列引数を読んで "dlsym(0x.., \"foo\")" のように整形。該当しなければ空。
+  // target は呼び出し側で解決済み（直値 call の飛び先、または間接 call の解決先）を渡す。
+  std::string describeCallArgs(uint64_t target);
+
   // 実行時アドレスのソース位置（dSYM の DWARF 行情報）。見つかれば true（out.text にソース行も）。
   bool sourceLineFor(uint64_t addr, SourceLoc& out);
 

@@ -198,6 +198,14 @@ public:
       default: return 0;
     }
   }
+  uint64_t callArgReg(const void* ts, int i) const override {
+    auto* s = cst(ts);
+    switch (i) { // System V 関数呼び出し規約: arg3 は rcx（syscall の r10 とは異なる）
+      case 0: return s->__rdi; case 1: return s->__rsi; case 2: return s->__rdx;
+      case 3: return s->__rcx; case 4: return s->__r8;  case 5: return s->__r9;
+      default: return 0;
+    }
+  }
 
   std::vector<RegValue> registers(const void* ts) const override {
     auto* s = const_cast<x86_thread_state64_t*>(cst(ts));

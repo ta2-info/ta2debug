@@ -308,6 +308,22 @@ bool resolveIndirectTarget(const Insn& in, const uint8_t* state, uint64_t& out) 
   return false;
 }
 
+// pc が call 命令なら、飛び先（直値 or 間接解決）を求めて文字列引数を解読（dlsym/strcmp 等）。
+// 該当しなければ空。引数レジスタを読むので state は停止スレッドの状態であること。
+std::string callAnnotationAt(uint64_t pc, const uint8_t* state) {
+  uint8_t code[16] = {}; size_t got = 0;
+  if (!g_session.target().readMemory(pc, code, sizeof(code), &got) || !got) return std::string();
+  g_session.maskBreakpoints(pc, code, got);
+  Disassembler dis(g_session.arch());
+  auto in = dis.disasm(code, got, pc, 1);
+  if (in.empty() || in[0].kind != InsnKind::Call) return std::string();
+  uint64_t tgt = 0;
+  if (in[0].hasCallTarget) tgt = in[0].callTarget;
+  else if (in[0].indirect) { if (!resolveIndirectTarget(in[0], state, tgt)) return std::string(); }
+  else return std::string();
+  return g_session.describeCallArgs(tgt);
+}
+
 void drawDisassembly(const PaneRect& p) {
   if (!p.visible) { g_disasmColL = g_disasmColR = -1; return; }
   g_disasmHeight = p.height;                               // ページ送り量に使う
@@ -360,6 +376,10 @@ void drawDisassembly(const PaneRect& p) {
     if (cur && viewingStopThread() && insns[i].kind == InsnKind::Syscall) { // これから呼ぶシステムコールを注釈
       std::string sc = g_session.syscallAtStop();
       if (!sc.empty()) s += "  ; → " + sc;
+    }
+    if (cur && viewingStopThread() && insns[i].kind == InsnKind::Call) { // 文字列を引数にとる既知関数なら中身を注釈
+      std::string ca = callAnnotationAt(insns[i].address, viewStateData());
+      if (!ca.empty()) s += "  ; → " + ca;
     }
     // PC が間接 call/jmp（例 callq *%rax）なら、実行前でもレジスタ状況から飛び先が判る。
     // そのアドレスを補足表示し、既知のシンボルならアドレスとシンボルの両方を出す（lldb 風）。
@@ -3019,6 +3039,7 @@ void runCommand(const std::string& line) {
       "  PC が間接 call/jmp（例 callq *%rax、*(%rbp)、*off(%rip)）のとき、実行前でもレジスタ状況から飛び先を解いて",
       "    \"; → 0x… <シンボル>\" と補足表示（既知シンボルならアドレスと両方。jmp 系も同じ）。",
       "  PLT/スタブは \"symbol stub for: X\" と解決表示。C++ 名はデマングルしテンプレートを省略（std::map<…>）。",
+      "  文字列を引数にとる既知関数（dlsym/strcmp/getenv/open 等）の call は引数の中身も表示（\"; → dlsym(0x.., \\\"printf\\\")\"）。",
       "\x1b[36m― その他 ―\x1b[0m",
       "  コマンド入力行: ←→ でカーソル移動（クリックでも移動）・挿入編集。BS=手前/Ctrl+D=後ろを削除、Ctrl+A/E=行頭/行末、Tab=補完",
       "  :help / :h / :?            このヘルプ",
@@ -3608,6 +3629,9 @@ bool onStoppedEvent() {
     if (!reason.empty() && !sc.empty()) g_message = reason + "  → " + sc;
     else if (!reason.empty())           g_message = reason;
     else if (!sc.empty())               g_message = "→ syscall: " + sc;
+    // call 直前で、文字列を引数にとる既知関数（dlsym/strcmp 等）なら引数の中身を併記。
+    std::string ca = callAnnotationAt(g_session.stopPc(), g_session.stopState().data());
+    if (!ca.empty()) g_message += (g_message.empty() ? "→ call: " : "  → ") + ca;
   }
   // 一度きり（tb/tbh）ブレイク命中なら、この停止を見せた上でその場で削除する（次の継続では止まらない）。
   if (g_session.stopException() == 0) {

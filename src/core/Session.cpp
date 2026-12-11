@@ -14,6 +14,7 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <sys/sysctl.h>
+#include <dlfcn.h>
 #include <mach/mach_vm.h>
 #include <mach/message.h>
 #include <mach/port.h>
@@ -1578,6 +1579,146 @@ std::string Session::syscallAtStop() {
     if (name.empty()) name = std::string("syscall#") + std::to_string((long long)num);
   }
   return name + "(" + formatArgs(info ? info->sig : "xxx") + ")";
+}
+
+// 文字列を引数にとる既知関数の表。strMask のビット i が立っていれば第 i 引数が C 文字列。
+// 入力文字列だけを対象にする（出力バッファ=呼び出し前は未初期化なので対象外。例 strcpy の dst）。
+namespace {
+// 引数ビットマスク。strMask: C 文字列 / handleMask: dlopen ハンドル(RTLD_* 定数化) /
+// sizeMask: サイズ(10 進) / valMask: バイト値(memset の fill。10 進＋可読文字)。
+struct StrApi { const char* name; unsigned strMask; unsigned handleMask; unsigned sizeMask; unsigned valMask; };
+const StrApi kStrApis[] = {
+  {"dlsym",        1u<<1, 1u<<0},          // dlsym(handle, name): handle は RTLD_* 定数のことがある
+  {"dlopen",       1u<<0},
+  {"strcmp",       (1u<<0)|(1u<<1)},
+  {"strncmp",      (1u<<0)|(1u<<1)},
+  {"strcasecmp",   (1u<<0)|(1u<<1)},
+  {"strncasecmp",  (1u<<0)|(1u<<1)},
+  {"strcpy",       1u<<1},                 // strcpy(dst, src): src のみ
+  {"strncpy",      1u<<1},
+  {"stpcpy",       1u<<1},
+  {"strcat",       (1u<<0)|(1u<<1)},
+  {"strncat",      (1u<<0)|(1u<<1)},
+  {"strlen",       1u<<0},
+  {"strstr",       (1u<<0)|(1u<<1)},
+  {"strcasestr",   (1u<<0)|(1u<<1)},
+  {"strchr",       1u<<0},                 // strchr(s, c): s のみ
+  {"strrchr",      1u<<0},
+  {"strdup",       1u<<0},
+  {"strtol",       1u<<0}, {"strtoul", 1u<<0}, {"strtoll", 1u<<0}, {"strtod", 1u<<0},
+  {"atoi",         1u<<0}, {"atol", 1u<<0}, {"atof", 1u<<0},
+  {"getenv",       1u<<0},
+  {"setenv",       (1u<<0)|(1u<<1)},       // setenv(name, value, overwrite)
+  {"unsetenv",     1u<<0},
+  {"putenv",       1u<<0},
+  {"system",       1u<<0},
+  {"popen",        (1u<<0)|(1u<<1)},
+  {"open",         1u<<0},                 // open(path, flags, ...)
+  {"openat",       1u<<1},                 // openat(fd, path, ...)
+  {"fopen",        (1u<<0)|(1u<<1)},
+  {"freopen",      (1u<<0)|(1u<<1)},
+  {"access",       1u<<0},
+  {"stat",         1u<<0}, {"lstat", 1u<<0}, {"unlink", 1u<<0}, {"remove", 1u<<0},
+  {"mkdir",        1u<<0}, {"rmdir", 1u<<0}, {"chdir", 1u<<0}, {"chmod", 1u<<0},
+  {"puts",         1u<<0},
+  {"fputs",        1u<<0},                 // fputs(s, stream)
+  {"perror",       1u<<0},
+  {"printf",       1u<<0},                 // printf(fmt, ...)
+  {"fprintf",      1u<<1},                 // fprintf(stream, fmt, ...)
+  {"sprintf",      1u<<1},                 // sprintf(buf, fmt, ...)
+  {"snprintf",     1u<<2},                 // snprintf(buf, n, fmt, ...)
+  {"getprop",      1u<<0}, {"__system_property_get", 1u<<0},
+  // メモリ確保・操作系（サイズ/値を 10 進で）。strMask/handleMask は 0。
+  {"malloc",       0, 0, 1u<<0},                       // malloc(size)
+  {"valloc",       0, 0, 1u<<0},
+  {"calloc",       0, 0, (1u<<0)|(1u<<1)},             // calloc(count, size)
+  {"realloc",      0, 0, 1u<<1},                       // realloc(ptr, size)
+  {"reallocf",     0, 0, 1u<<1},
+  {"aligned_alloc",0, 0, (1u<<0)|(1u<<1)},             // aligned_alloc(alignment, size)
+  {"posix_memalign",0,0, (1u<<1)|(1u<<2)},             // posix_memalign(memptr, alignment, size)
+  {"memcpy",       0, 0, 1u<<2},                       // memcpy(dst, src, n)
+  {"memmove",      0, 0, 1u<<2},                       // memmove(dst, src, n)
+  {"memcmp",       0, 0, 1u<<2},                       // memcmp(a, b, n)
+  {"bcopy",        0, 0, 1u<<2},                       // bcopy(src, dst, n)
+  {"bzero",        0, 0, 1u<<1},                       // bzero(dst, n)
+  {"memset",       0, 0, 1u<<2, 1u<<1},                // memset(dst, c, n): c は値, n はサイズ
+  // 最適化/FORTIFY で展開される _chk 版（__memset_chk 等。先頭 _ を剥がすと "memset_chk"）。
+  // 末尾の destlen は多くが SIZE_MAX(=不明) で雑音になるので出さない。先頭引数は基底関数と同じ。
+  {"memset_chk",   0, 0, 1u<<2, 1u<<1},                // __memset_chk(dst, c, len, destlen)
+  {"memcpy_chk",   0, 0, 1u<<2},                       // __memcpy_chk(dst, src, len, destlen)
+  {"memmove_chk",  0, 0, 1u<<2},
+  {"strcpy_chk",   1u<<1},                             // __strcpy_chk(dst, src, destlen)
+  {"stpcpy_chk",   1u<<1},
+  {"strcat_chk",   (1u<<0)|(1u<<1)},
+  {"strncpy_chk",  1u<<1, 0, 1u<<2},                   // __strncpy_chk(dst, src, len, destlen)
+  {"strncat_chk",  (1u<<0)|(1u<<1), 0, 1u<<2},
+};
+} // namespace
+
+std::string Session::describeCallArgs(uint64_t target) {
+  if (!stopped_.load() || !target_.isAttached() || target == 0) return std::string();
+  Arch& a = target_.arch();
+
+  // 飛び先のシンボルから関数名を取り出す。PLT スタブは "name [stub]"、通常は "name+0xNN"。
+  std::string sym = symbolName(target);
+  if (sym.empty()) return std::string();
+  size_t sp = sym.find(" [");                  // " [stub]" / " [symbol stub]" を剥がす
+  if (sp != std::string::npos) sym = sym.substr(0, sp);
+  size_t plus = sym.find('+');
+  if (plus != std::string::npos) sym = sym.substr(0, plus);
+  while (!sym.empty() && sym[0] == '_') sym.erase(sym.begin()); // 先頭アンダースコアを剥がす
+
+  const StrApi* api = nullptr;
+  for (const auto& s : kStrApis) if (sym == s.name) { api = &s; break; }
+  if (!api) return std::string();
+
+  auto cstr = [&](uint64_t p) -> std::string {
+    if (!p) return "NULL";
+    char buf[128] = {}; size_t n = 0;
+    if (!target_.readMemory(p, buf, sizeof(buf) - 1, &n) && n == 0) return "?";
+    std::string out = "\"";
+    for (size_t i = 0; i < sizeof(buf) - 1 && buf[i]; i++) {
+      unsigned char c = (unsigned char)buf[i];
+      if (c == '\n') out += "\\n"; else if (c == '\t') out += "\\t";
+      else if (isprint(c)) out += (char)c; else { char h[5]; snprintf(h, sizeof(h), "\\x%02x", c); out += h; }
+      if (out.size() > 80) { out += "…"; break; }
+    }
+    return out + "\"";
+  };
+
+  // dlopen ハンドルの擬似定数（RTLD_*）。実体ポインタなら nullptr。
+  auto dlHandle = [](uint64_t v) -> const char* {
+    if (v == (uint64_t)(intptr_t)RTLD_NEXT)    return "RTLD_NEXT";
+    if (v == (uint64_t)(intptr_t)RTLD_DEFAULT) return "RTLD_DEFAULT";
+    if (v == (uint64_t)(intptr_t)RTLD_SELF)    return "RTLD_SELF";
+#ifdef RTLD_MAIN_ONLY
+    if (v == (uint64_t)(intptr_t)RTLD_MAIN_ONLY) return "RTLD_MAIN_ONLY";
+#endif
+    return nullptr;
+  };
+
+  // 注目する引数の最上位ビットまで並べる。文字列=中身／ハンドル=定数名／サイズ=10進／値=10進(+可読文字)／他=hex。
+  unsigned any = api->strMask | api->handleMask | api->sizeMask | api->valMask;
+  int maxArg = 0;
+  for (int i = 0; i < 6; i++) if (any & (1u << i)) maxArg = i;
+  std::string args;
+  for (int i = 0; i <= maxArg; i++) {
+    if (i) args += ", ";
+    uint64_t v = a.callArgReg(stopState_.data(), i);
+    char hex[24]; snprintf(hex, sizeof(hex), "0x%llx", (unsigned long long)v);
+    const char* hc = (api->handleMask & (1u << i)) ? dlHandle(v) : nullptr;
+    if (api->strMask & (1u << i)) args += std::string(hex) + " " + cstr(v);
+    else if (hc)                  args += hc;             // RTLD_DEFAULT 等
+    else if (api->sizeMask & (1u << i)) args += std::to_string((unsigned long long)v); // サイズは 10 進
+    else if (api->valMask & (1u << i)) {                 // memset の fill 値（下位バイト）
+      unsigned b = (unsigned)(v & 0xff);
+      char vb[24]; snprintf(vb, sizeof(vb), "%u", b);
+      args += vb;
+      if (isprint(b)) { args += " '"; args += (char)b; args += "'"; }
+    }
+    else args += hex;
+  }
+  return sym + "(" + args + ")";
 }
 
 void Session::detach() {

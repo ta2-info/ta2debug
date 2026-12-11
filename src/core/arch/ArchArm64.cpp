@@ -119,6 +119,9 @@ public:
   uint64_t syscallArgReg(const void* ts, int i) const override {
     return (i >= 0 && i <= 5) ? cst(ts)->__x[i] : 0; // x0..x5
   }
+  uint64_t callArgReg(const void* ts, int i) const override {
+    return (i >= 0 && i <= 7) ? cst(ts)->__x[i] : 0; // AAPCS64: x0..x7
+  }
 
   std::vector<RegValue> registers(const void* ts) const override {
     auto* s = const_cast<arm_thread_state64_t*>(cst(ts));
