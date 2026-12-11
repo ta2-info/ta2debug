@@ -169,6 +169,12 @@ public:
   //   x86_64: 16 / arm64: 4（命令長が常に 4）。
   virtual uint64_t functionAlignment() const = 0;
 
+  // --- フレーム解体（エピローグ）判定: フレームポインタを復元する定型命令か ---
+  // auto 継続で「pop %rbp の次が ret でない＝末尾呼び出し等の関数脱出」を捕まえるのに使う。
+  //   x86_64: pop %rbp                  / arm64: ldp x29,x30,[sp...]
+  // AT&T/Intel 両記法で動くよう前方一致・部分一致で判定する（capstone 型を出さず文字列で受ける）。
+  virtual bool isFrameTeardown(const std::string& mnem, const std::string& ops) const = 0;
+
   // --- ファクトリ ---
   // ビルドされたホストアーキの実装を返す（必ず 1 つ返る）。
   static std::unique_ptr<Arch> createForHost();

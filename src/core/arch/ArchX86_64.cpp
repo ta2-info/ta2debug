@@ -305,6 +305,11 @@ public:
   }
   uint64_t functionAlignment() const override { return 16; }
 
+  // pop %rbp（AT&T:"popq" / Intel:"pop" のどちらでも拾う）
+  bool isFrameTeardown(const std::string& m, const std::string& o) const override {
+    return m.rfind("pop", 0) == 0 && o.find("rbp") != std::string::npos;
+  }
+
 private:
   static const x86_thread_state64_t* cst(const void* p) { return reinterpret_cast<const x86_thread_state64_t*>(p); }
   static x86_thread_state64_t* mut(void* p) { return reinterpret_cast<x86_thread_state64_t*>(p); }
