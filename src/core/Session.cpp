@@ -13,6 +13,7 @@
 #include <sys/event.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
+#include <sys/sysctl.h>
 #include <mach/mach_vm.h>
 #include <mach/message.h>
 #include <mach/port.h>
@@ -920,6 +921,12 @@ const Scall kScalls[] = {
 #ifdef SYS_mprotect
   {SYS_mprotect,"mprotect","pdP"},
 #endif
+#ifdef SYS_sysctl
+  {SYS_sysctl,"sysctl","Cdpppd"},       // name(MIB), namelen, oldp, oldlenp, newp, newlen
+#endif
+#ifdef SYS_sysctlbyname
+  {SYS_sysctlbyname,"sysctlbyname","sdpppd"}, // name(文字列,例"kern.osrelease"), namelen, oldp, oldlenp, newp, newlen
+#endif
 };
 
 // 番号→名前だけの網羅表（SDK の全 SYS_*）。kScalls に無い syscall の素の名前表示に使う。
@@ -1105,6 +1112,308 @@ static const char* machDescType(uint32_t t) {
     default: return "?";
   }
 }
+
+// sysctl(2) の MIB（name 配列 int[namelen]）を "kern.osrelease" のようなドット名へ訳す。
+// 主要 OID を名前化し、代表的なものには日本語の意味も添える（例: カーネルバージョン取得）。
+// 未知の節は数値のまま。arch 非依存（単なる int 配列の解釈）。
+std::string sysctlMibName(const int32_t* mib, unsigned len) {
+  if (len == 0) return "{}";
+  auto top = [](int v) -> const char* {
+    switch (v) {
+#ifdef CTL_KERN
+      case CTL_KERN: return "kern";
+#endif
+#ifdef CTL_VM
+      case CTL_VM: return "vm";
+#endif
+#ifdef CTL_VFS
+      case CTL_VFS: return "vfs";
+#endif
+#ifdef CTL_NET
+      case CTL_NET: return "net";
+#endif
+#ifdef CTL_DEBUG
+      case CTL_DEBUG: return "debug";
+#endif
+#ifdef CTL_HW
+      case CTL_HW: return "hw";
+#endif
+#ifdef CTL_MACHDEP
+      case CTL_MACHDEP: return "machdep";
+#endif
+#ifdef CTL_USER
+      case CTL_USER: return "user";
+#endif
+      default: return nullptr;
+    }
+  };
+  auto kern2 = [](int v) -> const char* {
+    switch (v) {
+#ifdef KERN_OSTYPE
+      case KERN_OSTYPE: return "ostype";
+#endif
+#ifdef KERN_OSRELEASE
+      case KERN_OSRELEASE: return "osrelease";
+#endif
+#ifdef KERN_OSREV
+      case KERN_OSREV: return "osrevision";
+#endif
+#ifdef KERN_VERSION
+      case KERN_VERSION: return "version";
+#endif
+#ifdef KERN_MAXVNODES
+      case KERN_MAXVNODES: return "maxvnodes";
+#endif
+#ifdef KERN_MAXPROC
+      case KERN_MAXPROC: return "maxproc";
+#endif
+#ifdef KERN_MAXFILES
+      case KERN_MAXFILES: return "maxfiles";
+#endif
+#ifdef KERN_ARGMAX
+      case KERN_ARGMAX: return "argmax";
+#endif
+#ifdef KERN_HOSTNAME
+      case KERN_HOSTNAME: return "hostname";
+#endif
+#ifdef KERN_HOSTID
+      case KERN_HOSTID: return "hostid";
+#endif
+#ifdef KERN_CLOCKRATE
+      case KERN_CLOCKRATE: return "clockrate";
+#endif
+#ifdef KERN_PROC
+      case KERN_PROC: return "proc";
+#endif
+#ifdef KERN_NGROUPS
+      case KERN_NGROUPS: return "ngroups";
+#endif
+#ifdef KERN_BOOTTIME
+      case KERN_BOOTTIME: return "boottime";
+#endif
+#ifdef KERN_OSRELDATE
+      case KERN_OSRELDATE: return "osreldate";
+#endif
+#ifdef KERN_BOOTFILE
+      case KERN_BOOTFILE: return "bootfile";
+#endif
+#ifdef KERN_MAXFILESPERPROC
+      case KERN_MAXFILESPERPROC: return "maxfilesperproc";
+#endif
+#ifdef KERN_MAXPROCPERUID
+      case KERN_MAXPROCPERUID: return "maxprocperuid";
+#endif
+#ifdef KERN_PROCARGS
+      case KERN_PROCARGS: return "procargs";
+#endif
+#ifdef KERN_PROCARGS2
+      case KERN_PROCARGS2: return "procargs2";
+#endif
+#ifdef KERN_OSVERSION
+      case KERN_OSVERSION: return "osversion";
+#endif
+#ifdef KERN_USRSTACK32
+      case KERN_USRSTACK32: return "usrstack32";
+#endif
+#ifdef KERN_USRSTACK64
+      case KERN_USRSTACK64: return "usrstack64";
+#endif
+#ifdef KERN_PROCNAME
+      case KERN_PROCNAME: return "procname";
+#endif
+#ifdef KERN_THREADNAME
+      case KERN_THREADNAME: return "threadname";
+#endif
+      default: return nullptr;
+    }
+  };
+  auto hw2 = [](int v) -> const char* {
+    switch (v) {
+#ifdef HW_MACHINE
+      case HW_MACHINE: return "machine";
+#endif
+#ifdef HW_MODEL
+      case HW_MODEL: return "model";
+#endif
+#ifdef HW_NCPU
+      case HW_NCPU: return "ncpu";
+#endif
+#ifdef HW_BYTEORDER
+      case HW_BYTEORDER: return "byteorder";
+#endif
+#ifdef HW_PHYSMEM
+      case HW_PHYSMEM: return "physmem";
+#endif
+#ifdef HW_USERMEM
+      case HW_USERMEM: return "usermem";
+#endif
+#ifdef HW_PAGESIZE
+      case HW_PAGESIZE: return "pagesize";
+#endif
+#ifdef HW_MACHINE_ARCH
+      case HW_MACHINE_ARCH: return "machinearch";
+#endif
+#ifdef HW_CPU_FREQ
+      case HW_CPU_FREQ: return "cpufrequency";
+#endif
+#ifdef HW_BUS_FREQ
+      case HW_BUS_FREQ: return "busfrequency";
+#endif
+#ifdef HW_CACHELINE
+      case HW_CACHELINE: return "cachelinesize";
+#endif
+#ifdef HW_L1ICACHESIZE
+      case HW_L1ICACHESIZE: return "l1icachesize";
+#endif
+#ifdef HW_L1DCACHESIZE
+      case HW_L1DCACHESIZE: return "l1dcachesize";
+#endif
+#ifdef HW_L2CACHESIZE
+      case HW_L2CACHESIZE: return "l2cachesize";
+#endif
+#ifdef HW_L3CACHESIZE
+      case HW_L3CACHESIZE: return "l3cachesize";
+#endif
+#ifdef HW_TB_FREQ
+      case HW_TB_FREQ: return "tbfrequency";
+#endif
+#ifdef HW_MEMSIZE
+      case HW_MEMSIZE: return "memsize";
+#endif
+#ifdef HW_AVAILCPU
+      case HW_AVAILCPU: return "availcpu";
+#endif
+      default: return nullptr;
+    }
+  };
+
+  // kern.proc.<種別> の第3階層（KERN_PROC_*）。後続はその種別の引数（PID/UID 等）。
+  auto proc3 = [](int v) -> const char* {
+    switch (v) {
+#ifdef KERN_PROC_ALL
+      case KERN_PROC_ALL: return "all";
+#endif
+#ifdef KERN_PROC_PID
+      case KERN_PROC_PID: return "pid";
+#endif
+#ifdef KERN_PROC_PGRP
+      case KERN_PROC_PGRP: return "pgrp";
+#endif
+#ifdef KERN_PROC_SESSION
+      case KERN_PROC_SESSION: return "session";
+#endif
+#ifdef KERN_PROC_TTY
+      case KERN_PROC_TTY: return "tty";
+#endif
+#ifdef KERN_PROC_UID
+      case KERN_PROC_UID: return "uid";
+#endif
+#ifdef KERN_PROC_RUID
+      case KERN_PROC_RUID: return "ruid";
+#endif
+#ifdef KERN_PROC_LCID
+      case KERN_PROC_LCID: return "lcid";
+#endif
+      default: return nullptr;
+    }
+  };
+
+  const char* t0 = top(mib[0]);
+  std::string dotted;
+  if (t0) dotted = t0; else dotted = std::to_string(mib[0]);
+  bool kernProc = false;
+#if defined(CTL_KERN) && defined(KERN_PROC)
+  kernProc = (len >= 2 && mib[0] == CTL_KERN && mib[1] == KERN_PROC);
+#endif
+  for (unsigned i = 1; i < len; i++) {
+    const char* nm = nullptr;
+    if (i == 1) {
+#ifdef CTL_KERN
+      if (mib[0] == CTL_KERN) nm = kern2(mib[1]);
+#endif
+#ifdef CTL_HW
+      if (mib[0] == CTL_HW) nm = hw2(mib[1]);
+#endif
+    } else if (i == 2 && kernProc) {
+      nm = proc3(mib[2]); // kern.proc.<種別>
+    }
+    dotted += ".";
+    if (nm) dotted += nm; else dotted += std::to_string(mib[i]);
+  }
+
+  // 代表的な取得対象には意味を併記（何を読もうとしているか分かるように）。
+  const char* meaning = nullptr;
+#if defined(CTL_KERN) && defined(KERN_OSRELEASE)
+  if (len == 2 && mib[0] == CTL_KERN && mib[1] == KERN_OSRELEASE) meaning = "カーネルのリリース番号（Darwin バージョン）";
+#endif
+#if defined(CTL_KERN) && defined(KERN_OSTYPE)
+  if (len == 2 && mib[0] == CTL_KERN && mib[1] == KERN_OSTYPE) meaning = "OS 種別（\"Darwin\"）";
+#endif
+#if defined(CTL_KERN) && defined(KERN_VERSION)
+  if (len == 2 && mib[0] == CTL_KERN && mib[1] == KERN_VERSION) meaning = "カーネルのビルド文字列";
+#endif
+#if defined(CTL_KERN) && defined(KERN_OSVERSION)
+  if (len == 2 && mib[0] == CTL_KERN && mib[1] == KERN_OSVERSION) meaning = "OS ビルド番号";
+#endif
+#if defined(CTL_KERN) && defined(KERN_OSREV)
+  if (len == 2 && mib[0] == CTL_KERN && mib[1] == KERN_OSREV) meaning = "OS リビジョン";
+#endif
+#if defined(CTL_KERN) && defined(KERN_HOSTNAME)
+  if (len == 2 && mib[0] == CTL_KERN && mib[1] == KERN_HOSTNAME) meaning = "ホスト名";
+#endif
+#if defined(CTL_KERN) && defined(KERN_BOOTTIME)
+  if (len == 2 && mib[0] == CTL_KERN && mib[1] == KERN_BOOTTIME) meaning = "起動時刻";
+#endif
+#if defined(CTL_HW) && defined(HW_NCPU)
+  if (len == 2 && mib[0] == CTL_HW && mib[1] == HW_NCPU) meaning = "CPU 数";
+#endif
+#if defined(CTL_HW) && defined(HW_MEMSIZE)
+  if (len == 2 && mib[0] == CTL_HW && mib[1] == HW_MEMSIZE) meaning = "物理メモリ量（バイト）";
+#endif
+#if defined(CTL_HW) && defined(HW_MODEL)
+  if (len == 2 && mib[0] == CTL_HW && mib[1] == HW_MODEL) meaning = "機種名";
+#endif
+#if defined(CTL_HW) && defined(HW_MACHINE)
+  if (len == 2 && mib[0] == CTL_HW && mib[1] == HW_MACHINE) meaning = "CPU アーキテクチャ";
+#endif
+
+  // kern.proc.* はプロセス情報照会。種別と引数から意味を動的に組み立てる。
+  std::string meaningStr;
+#if defined(CTL_KERN) && defined(KERN_PROC)
+  if (kernProc && len >= 3) {
+    int sel = mib[2];
+    long long val = (len >= 4) ? (long long)mib[3] : -1;
+#ifdef KERN_PROC_PID
+    if (sel == KERN_PROC_PID)
+      meaningStr = "PID " + (len >= 4 ? std::to_string(val) : std::string("?")) +
+                   " のプロセス情報（kinfo_proc）。P_TRACED 検査＝アンチデバッグの定石に多い";
+    else
+#endif
+#ifdef KERN_PROC_ALL
+    if (sel == KERN_PROC_ALL) meaningStr = "全プロセス一覧（kinfo_proc 配列）";
+    else
+#endif
+#ifdef KERN_PROC_UID
+    if (sel == KERN_PROC_UID) meaningStr = (len >= 4 ? "UID " + std::to_string(val) : std::string("UID 指定")) + " のプロセス一覧";
+    else
+#endif
+#ifdef KERN_PROC_RUID
+    if (sel == KERN_PROC_RUID) meaningStr = (len >= 4 ? "実 UID " + std::to_string(val) : std::string("実 UID 指定")) + " のプロセス一覧";
+    else
+#endif
+#ifdef KERN_PROC_PGRP
+    if (sel == KERN_PROC_PGRP) meaningStr = (len >= 4 ? "プロセスグループ " + std::to_string(val) : std::string("プロセスグループ指定")) + " の一覧";
+    else
+#endif
+      meaningStr = "プロセス情報照会";
+  }
+#endif
+
+  std::string out = "\"" + dotted + "\"";
+  if (meaning) { out += " ("; out += meaning; out += ")"; }
+  else if (!meaningStr.empty()) { out += " ("; out += meaningStr; out += ")"; }
+  return out;
+}
 } // namespace
 
 std::string Session::syscallAtStop() {
@@ -1156,6 +1465,15 @@ std::string Session::syscallAtStop() {
     out += "\"";
     if (len > want) out += "…";
     return out;
+  };
+  // sysctl(2) の name 配列（int[namelen]）を読み、ドット名へ訳す（例 "kern.osrelease"）。
+  auto sysctlMib = [&](uint64_t p, uint64_t namelen) -> std::string {
+    char hx[24]; snprintf(hx, sizeof(hx), "0x%llx ", (unsigned long long)p);
+    if (!p || namelen == 0) return std::string(hx) + "{}";
+    unsigned n = (unsigned)(namelen > 16 ? 16 : namelen); // CTL_MAXNAME は 12。安全上限 16。
+    int32_t mib[16] = {};
+    if (!target_.readMemory(p, mib, n * sizeof(int32_t))) return std::string(hx);
+    return std::string(hx) + sysctlMibName(mib, n);
   };
   // mach_msg_header_t を読む: msgh_bits 分解・id・ポート、COMPLEX ならディスクリプタも解析。
   // 注意: これはあくまで $rdi 構造体の中身。実際の転送サイズは引数 send_size/rcv_size の方であり、
@@ -1220,6 +1538,8 @@ std::string Session::syscallAtStop() {
       case 's': snprintf(hex, sizeof(hex), "0x%llx ", (unsigned long long)v); return std::string(hex) + cstr(v);
       case 'B': { uint64_t len = a.syscallArgReg(stopState_.data(), i + 1);
                   snprintf(hex, sizeof(hex), "0x%llx ", (unsigned long long)v); return std::string(hex) + buffer(v, len); }
+      case 'C': { uint64_t namelen = a.syscallArgReg(stopState_.data(), i + 1);
+                  return sysctlMib(v, namelen); }        // sysctl の MIB（name 配列）
       case 'O': return decOpenFlags(v);
       case 'P': return decProt(v);
       case 'M': return decMapFlags(v);
