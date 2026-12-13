@@ -62,6 +62,23 @@ bool g_interactive = true; // TUI か（false=バッチ。イベントループ�
 // onexit コマンド（スクリプト内）または CLI の --stop-on-exit で true にする。
 bool g_batchStopOnExit = false;
 
+// バッチ: スクリプト全体の実行時間上限（タイマー）。意図しない無限ループで停止待ちが
+// 永久に返ってこない事態を区切るための安全弁。0=無制限。timeout コマンド（スクリプト内）
+// または CLI の --timeout <秒> で設定する。期限を過ぎて停止待ちが続いていたら、対象を
+// 強制割り込み停止して現在位置を報告し、スクリプトを打ち切る（終了コード 124）。
+long g_batchTimeoutMs = 0;                               // 上限(ms)。0=無制限
+bool g_batchTimeoutArmed = false;                        // タイマー起動済みか
+std::chrono::steady_clock::time_point g_batchDeadline;   // 起動済みなら期限
+bool g_batchTimedOut = false;                            // タイムアウトで打ち切った
+void batchArmTimeout() {                                 // 現時刻から上限ぶんの期限を張る
+  if (g_batchTimeoutMs > 0) {
+    g_batchDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(g_batchTimeoutMs);
+    g_batchTimeoutArmed = true;
+  } else {
+    g_batchTimeoutArmed = false;
+  }
+}
+
 // ---- 非同期シンボル式評価ジョブ ----
 // b/bh/w/sym などのシンボル式評価は、既定ライブラリ／主実行ファイルに無い名前だと
 // 全ロード済みイメージを横断して探す。cold では各イメージの symtab 読込が重く、
@@ -3044,7 +3061,7 @@ void runCommand(const std::string& line) {
       "  コマンド入力行: ←→ でカーソル移動（クリックでも移動）・挿入編集。BS=手前/Ctrl+D=後ろを削除、Ctrl+A/E=行頭/行末、Tab=補完",
       "  :help / :h / :?            このヘルプ",
       "  :q                         終了",
-      "  非対話(バッチ): ta2debug -b <対象> -o \"cmd\" …（AI/スクリプト向け）。script 制御 onexit・# コメント等は -h",
+      "  非対話(バッチ): ta2debug -b <対象> -o \"cmd\" …（AI/スクリプト向け）。script 制御 onexit・timeout・# コメント等は -h",
       "",
       "\x1b[2m式には 16進(0x..)/10進、シンボル名、レジスタ名、main+0x10 のような加減算が使えます。\x1b[0m",
       "\x1b[2mlib＝既定ライブラリ（uselib、無ければ主実行ファイル）の基底、current＝いま PC が居るイメージの基底。\x1b[0m",
@@ -3054,6 +3071,9 @@ void runCommand(const std::string& line) {
     // バッチ専用コマンド（batchExec で処理）。TUI にはイベントループがあり終了/停止は即時に反映されるので
     // 「スクリプトを打ち切る」概念が無い。誤って TUI で打たれたとき、未知コマンド扱いにせず案内する。
     g_message = "onexit はバッチ専用です（-b のスクリプト制御。CLI では --stop-on-exit）。TUI では不要です";
+  } else if (cmd == "timeout") {
+    // バッチ専用（batchExec で処理）。TUI は対話で Ctrl+C 割り込みできるので実行時間上限は不要。
+    g_message = "timeout はバッチ専用です（-b のスクリプト全体の時間上限。CLI では --timeout <秒>）。TUI では Ctrl+C で割り込めます";
   } else {
     g_message = "不明なコマンド: " + cmd + "（:help でコマンド一覧）";
   }
@@ -3713,7 +3733,27 @@ void batchStopReport() {
 void batchWaitForStop(bool& exited) {
   exited = false;
   for (;;) {
-    Event e = g_queue.pop();
+    Event e;
+    if (g_batchTimeoutArmed) {
+      // タイマー作動中: 期限までだけ待つ。期限を過ぎてもまだ停止が来ない＝対象が走り
+      // 続けている（意図しない無限ループの疑い）→ 強制的に割り込み停止して報告する。
+      auto now = std::chrono::steady_clock::now();
+      auto remain = std::chrono::duration_cast<std::chrono::milliseconds>(g_batchDeadline - now);
+      if (remain.count() <= 0 || !g_queue.popFor(e, remain)) {
+        if (g_state == UiState::Running && g_session.isAttached()) {
+          g_session.interrupt();        // タスクを suspend し Stopped を積む（Ctrl+C 相当）
+          for (;;) {                    // interrupt が積んだ停止（or 競合で来た終了）を確実に拾う
+            Event se = g_queue.pop();
+            if (se.kind == Event::Stopped) { onStoppedEvent(); break; }
+            if (se.kind == Event::TargetExited) { g_session.detach(); g_state = UiState::Idle; exited = true; break; }
+          }
+        }
+        g_batchTimedOut = true;
+        return;
+      }
+    } else {
+      e = g_queue.pop();
+    }
     if (e.kind == Event::Stopped) { if (onStoppedEvent()) return; /* auto 継続中ならさらに待つ */ }
     else if (e.kind == Event::TargetExited) { g_session.detach(); g_state = UiState::Idle; exited = true; return; }
     // Key はバッチでは発生しない
@@ -3826,6 +3866,30 @@ bool batchExec(const std::string& raw) {
     else if (arg == "stop" || arg == "abort" || arg == "halt") { g_batchStopOnExit = true;  batchPrint("onexit = stop（対象が終了/クラッシュしたらスクリプトを打ち切る）"); }
     else if (arg == "continue" || arg == "go" || arg == "off" || arg == "ignore") { g_batchStopOnExit = false; batchPrint("onexit = continue（打ち切らず続行）"); }
     else batchPrint("使い方: onexit stop|continue  （引数なしで現在値を表示）");
+  } else if (cmd == "timeout") { // バッチ専用: スクリプト全体の実行時間上限（無限ループの安全弁）
+    if (arg.empty()) {
+      if (g_batchTimeoutMs <= 0) batchPrint("timeout = off（無制限）");
+      else {
+        char b[112];
+        if (g_batchTimeoutArmed) {
+          double remain = std::chrono::duration_cast<std::chrono::milliseconds>(g_batchDeadline - std::chrono::steady_clock::now()).count() / 1000.0;
+          if (remain < 0) remain = 0;
+          snprintf(b, sizeof(b), "timeout = %g 秒（残り %g 秒）", g_batchTimeoutMs / 1000.0, remain);
+        } else snprintf(b, sizeof(b), "timeout = %g 秒（未起動）", g_batchTimeoutMs / 1000.0);
+        batchPrint(b);
+      }
+    } else if (arg == "off" || arg == "0" || arg == "none") {
+      g_batchTimeoutMs = 0; g_batchTimeoutArmed = false; batchPrint("timeout = off（無制限）");
+    } else {
+      char* end = nullptr; double sec = strtod(arg.c_str(), &end);
+      if (end == arg.c_str() || sec <= 0) batchPrint("使い方: timeout <秒>|off  （引数なしで現在値を表示。この行から計時開始）");
+      else {
+        g_batchTimeoutMs = (long)(sec * 1000.0 + 0.5);
+        batchArmTimeout();
+        char b[128]; snprintf(b, sizeof(b), "timeout = %g 秒（この行から計時。超過したら対象を強制停止しスクリプトを打ち切る）", sec);
+        batchPrint(b);
+      }
+    }
   } else if (cmd == "wait") {
     if (g_state == UiState::Running) willStop = true;
     else batchPrint("（実行中ではありません）");
@@ -3845,6 +3909,14 @@ bool batchExec(const std::string& raw) {
     bool exited = false;
     g_message.clear(); // コマンド結果の残りを停止レポートに混ぜない（理由は onStoppedEvent が設定する）
     batchWaitForStop(exited);
+    if (g_batchTimedOut) { // タイマー超過: 意図しない無限ループの疑い。現在位置を見せて打ち切る。
+      char b[144]; snprintf(b, sizeof(b), "⏱ timeout: 制限時間 %g 秒を超過（意図しない無限ループの疑い）。対象を強制停止しました", g_batchTimeoutMs / 1000.0);
+      batchPrint(b);
+      if (exited) batchPrint("（強制停止前に対象が終了していました）");
+      else if (g_state == UiState::Stopped) batchStopReport(); // どこで回っていたか（PC/バックトレース）
+      batchPrint("timeout: 制限時間超過のため、以降のコマンドを実行せずスクリプトを終了します（終了コード 124）");
+      return false;
+    }
     if (exited) batchPrint("対象プロセスが終了しました");
     else batchStopReport();
     // onexit stop: この継続/ステップの結果、対象が終了 or クラッシュ（例外停止）したら打ち切る。
@@ -3863,6 +3935,7 @@ int runBatch(const std::vector<std::string>& ocmds, const std::string& scriptPat
              bool haveScript, const std::vector<std::string>& target) {
   g_interactive = false;              // バッチはイベントループが無い → シンボル式は同期評価する
   g_session.setWarmingEnabled(false); // バッチは一度きり。全ライブラリ先読みのオーバーヘッドを省く
+  batchArmTimeout();                  // CLI --timeout 指定時はこの時点から計時（スクリプト全体の上限）
   std::vector<std::string> script;
   // 位置引数の対象（全数字=pid / それ以外=パス[+引数]）を先頭コマンドへ
   if (!target.empty()) {
@@ -3882,13 +3955,13 @@ int runBatch(const std::vector<std::string>& ocmds, const std::string& scriptPat
   }
   bool fromStdin = ocmds.empty() && !haveScript; // -o も -s も無ければ標準入力をコマンド源に（パイプ駆動）
 
-  for (auto& l : script) if (!batchExec(l)) { g_session.detach(); return 0; }
+  for (auto& l : script) if (!batchExec(l)) { g_session.detach(); return g_batchTimedOut ? 124 : 0; }
   if (fromStdin) {
     char buf[1024];
     while (fgets(buf, sizeof(buf), stdin)) { std::string l(buf); while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back(); if (!batchExec(l)) break; }
   }
   g_session.detach();
-  return 0;
+  return g_batchTimedOut ? 124 : 0; // 124=タイムアウト打ち切り（GNU timeout 慣例）。意図しない無限ループの検知に使える
 }
 
 } // namespace
@@ -3913,11 +3986,15 @@ void printUsage() {
     "                                            （既定は sudo 実行時に呼び出しユーザへ降格）\n"
     "  --stop-on-exit (--onexit-stop)            対象が意図せず終了/クラッシュしたらスクリプトを打ち切る\n"
     "                                            （既定は打ち切らず続行。スクリプト内 onexit stop と同じ）\n"
+    "  --timeout <秒> (-t <秒>)                  スクリプト全体の実行時間上限。超過したら対象を強制停止して\n"
+    "                                            位置を報告し打ち切る（終了コード 124）。意図しない無限ループの安全弁\n"
+    "                                            （スクリプト内 timeout <秒> と同じ。小数可）\n"
     "  -h (--help)                               この使い方を表示して終了（root 不要）\n"
     "バッチのコマンド（':' 接頭辞も可）:\n"
     "  run <パス>（runroot で root 維持）/attach <pid>/detach  c(継続) s(ステップイン) n(オーバ) wait(停止まで待つ)\n"
     "  where(バックトレース)  b/bh/w(ブレイク)  bl/bd/bt  reg [名]  x[/fmt] <式>  sym/what/img/seg  auto  help  q\n"
     "  onexit stop|continue                      対象の終了/クラッシュでスクリプトを打ち切る（stop）/続行（continue=既定）\n"
+    "  timeout <秒>|off                          スクリプト全体の実行時間上限。超過で対象を強制停止し打ち切る（無限ループ安全弁）\n"
     "  停止すると位置・理由・syscall・バックトレースを自動表示。attach は走行継続なので wait で停止を待つ。\n",
     stdout);
 }
@@ -3937,6 +4014,9 @@ int main(int argc, char** argv) {
     else if (a == "-s" || a == "--source") { if (i + 1 < argc) { scriptPath = argv[++i]; haveScript = true; } }
     else if (a == "--root-child" || a == "--keep-root") keepRootChild = true; // 子を降格しない
     else if (a == "--stop-on-exit" || a == "--onexit-stop") g_batchStopOnExit = true; // バッチ: 対象の終了/クラッシュで打ち切る
+    else if (a == "--timeout" || a == "-t") { // バッチ: スクリプト全体の実行時間上限（秒）。意図しない無限ループの安全弁
+      if (i + 1 < argc) { double sec = strtod(argv[++i], nullptr); if (sec > 0) g_batchTimeoutMs = (long)(sec * 1000.0 + 0.5); }
+    }
     else if (a == "-h" || a == "--help") { printUsage(); return 0; }
     else target.push_back(a);
   }
