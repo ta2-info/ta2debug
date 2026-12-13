@@ -2,6 +2,7 @@
 
 // スレッド間イベントの受け渡し（入力スレッド・例外スレッド → メインスレッド）。
 // メインスレッドだけが取り出して処理し、描画もメインに集約する（直列化）。
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
@@ -31,6 +32,15 @@ public:
     cv_.wait(lk, [this] { return !q_.empty(); });
     Event e = q_.front(); q_.pop();
     return e;
+  }
+  // 時間制限つき取り出し。timeout 以内にイベントが来れば out に入れて true、
+  // 来なければ false（タイムアウト）。バッチの実行時間上限（意図しない無限ループの
+  // 検知）で、停止を待ちつつ期限を区切るのに使う。
+  bool popFor(Event& out, std::chrono::milliseconds timeout) {
+    std::unique_lock<std::mutex> lk(m_);
+    if (!cv_.wait_for(lk, timeout, [this] { return !q_.empty(); })) return false;
+    out = q_.front(); q_.pop();
+    return true;
   }
   // 非ブロッキング取り出し。キューが空なら false（待たない）。バッチが各コマンド手前で
   // 対象の終了/停止イベントを取りこぼさず浚うのに使う。
