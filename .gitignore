@@ -11,6 +11,7 @@
 /i18n_selftest
 /ta2ai
 /ta2tui
+/ta2mcp
 
 # その他
 *.dSYM/

@@ -24,6 +24,7 @@ endif()
 # ---- ta2base ----
 set(TA2BASE_SOURCES
   base/src/Msg.cpp
+  base/src/Json.cpp
 )
 add_library(ta2base STATIC ${TA2BASE_SOURCES})
 target_include_directories(ta2base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/base/include)
@@ -155,6 +156,14 @@ add_executable(ta2tui ${TA2TUI_SOURCES})
 find_library(CARBON_LIBRARY Carbon)
 target_link_libraries(ta2tui PRIVATE ta2ui ta2i18n ta2engine ta2v2opts ${CARBON_LIBRARY})
 
+# ---- ta2mcp（L3: MCP(stdio JSON-RPC) サーバ正面の実行ファイル）----
+# ta2ai と同じヘッドレス Debugger を駆動し、結果を JSON-RPC で返す。JSON は base/Json（手書き・依存ゼロ）。
+set(TA2MCP_SOURCES
+  app/ta2mcp.cpp
+)
+add_executable(ta2mcp ${TA2MCP_SOURCES})
+target_link_libraries(ta2mcp PRIVATE ta2ui ta2i18n ta2engine ta2v2opts)
+
 # ---- 非ホストアーキのコンパイル検査（リンクなし。設計書 §9.3） ----
 # x86_64 ホストでは -arch arm64、arm64 ホストでは -arch x86_64 で ta2base / ta2platform / ta2core の
 # C++ ソースをすべてコンパイルし、非ホスト側の Arch 実装が SDK ヘッダに対して壊れていない
@@ -177,7 +186,7 @@ file(GLOB_RECURSE _ta2v2_headers CONFIGURE_DEPENDS
   ${CMAKE_CURRENT_SOURCE_DIR}/i18n/include/*
   ${CMAKE_CURRENT_SOURCE_DIR}/ui/include/*)
 set(_ta2v2_cross_objs "")
-foreach(_src ${TA2BASE_SOURCES} ${TA2PLATFORM_CXX_SOURCES} ${TA2CORE_SOURCES} ${TA2ENGINE_SOURCES} ${TA2I18N_SOURCES} ${TA2UI_SOURCES} ${TA2AI_SOURCES} ${TA2TUI_SOURCES})
+foreach(_src ${TA2BASE_SOURCES} ${TA2PLATFORM_CXX_SOURCES} ${TA2CORE_SOURCES} ${TA2ENGINE_SOURCES} ${TA2I18N_SOURCES} ${TA2UI_SOURCES} ${TA2AI_SOURCES} ${TA2TUI_SOURCES} ${TA2MCP_SOURCES})
   string(REPLACE "/" "_" _obj ${_src})
   set(_obj ${CMAKE_CURRENT_BINARY_DIR}/cross_${_ta2v2_cross_arch}/${_obj}.o)
   add_custom_command(
