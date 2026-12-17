@@ -187,9 +187,12 @@ bool Annotations::refresh(const Image& img) {
 std::vector<const Symbol*> Annotations::byName(const Image& img, const std::string& name) {
   std::lock_guard<std::mutex> lk(mu_);
   std::vector<const Symbol*> hits;
-  Entry* e = find(img);
-  if (!e) return hits;
-  for (const auto& s : e->syms) if (s.mangled == name) hits.push_back(&s);
+  // 名前解決は参照時に遅延ロードする（実シンボルの Symbols::forImage と同じ挙動）。find() だと
+  // そのイメージの .t2a を一度も refresh していない場合に空を返し、dlopen 直後の予約ブレイク再評価
+  // （dyld 追従フックの経路は refreshAnnotations を通らない）で注釈名が解決できず取りこぼす。
+  if (uuidHex(img).empty()) return hits; // UUID 無し＝注釈ファイルが引けない
+  Entry& e = getOrLoad(img);
+  for (const auto& s : e.syms) if (s.mangled == name) hits.push_back(&s);
   return hits;
 }
 
