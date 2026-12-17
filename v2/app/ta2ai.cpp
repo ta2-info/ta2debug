@@ -154,7 +154,7 @@ private:
       }
       case UiAction::SetBaseRelative: emit1(tr_.tr(Msg::of(a.flag ? MsgId::UiBaseoffOn : MsgId::UiBaseoffOff))); break;
       case UiAction::ContinueExamine: continueExamine(a.text); break;
-      case UiAction::ShowBreakpoints: emit(report_.breakpoints(dbg_.breakpoints())); break;
+      case UiAction::ShowBreakpoints: emit(report_.breakpoints(dbg_.breakpoints(), dbg_.pendingBreakpoints().names)); break;
       case UiAction::ShowImages: emit(report_.images(dbg_.images())); break;
       case UiAction::ShowSegments: emit(report_.segments(dbg_.segments(a.text))); break;
       case UiAction::ShowSymbols: emit(report_.symbols(dbg_.symbols(a.text, a.text2, 0))); break;

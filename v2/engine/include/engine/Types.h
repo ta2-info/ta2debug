@@ -187,7 +187,17 @@ struct BreakpointInfo {
   int watchSize = 0; bool onRead = false, onWrite = false;
   std::string symbol;                       // symbolName(addr)
 };
-struct PendingInfo { size_t count = 0; };   // dlopen 待ちの保存ブレイク
+// 名前（式）で予約した未解決ブレイク（未ロードのライブラリのシンボル／注釈名）。dlopen で解決でき次第張る。
+struct PendingNameInfo {
+  int pid = 0;                              // 表示・取消用の予約番号（P{pid}）
+  std::string expr;                         // 予約した式（再評価に使う）
+  BpKind kind = BpKind::Soft;
+  int watchSize = 8; bool onRead = false, onWrite = true; // kind==Watch
+};
+struct PendingInfo {
+  size_t count = 0;                         // dlopen 待ちの保存ブレイク（UUID+unslid）
+  std::vector<PendingNameInfo> names;       // 名前で予約した未解決ブレイク
+};
 
 struct ImageInfo {
   std::string name, path;
@@ -245,6 +255,7 @@ struct CommandResult {
   Msg message;                              // v1 の g_message に相当（空可）
   std::optional<uint64_t> value;            // 評価結果・設定したアドレスなど
   std::optional<int> breakpointId;
+  std::optional<int> reservedPid;           // 未ロードで名前予約したときの予約番号（P{pid}）
   std::optional<SymbolRef> where;           // アドレスの記述（v1 が文末に "  " + describe で添えたもの）
   ResultPayload payload;
 };

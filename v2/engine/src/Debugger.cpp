@@ -170,14 +170,21 @@ void Debugger::handleCommand(RequestId id, Command& c) {
 
 void Debugger::handleRawStop(const RawStop& raw) {
   StopProcessor::Outcome o = stops_.process(raw);
+  // 名前で予約したブレイク（未ロードのライブラリのシンボル／注釈名）も、イメージが増えたこの停止で張れたら張る。
+  // StopProcessor は評価器を持たないのでここ（評価器を持つ Debugger）で行う。dlopen 内部停止でも張る
+  // ＝そのコードを実行する前に装着されるので初回呼び出しも捕まえる。
+  int napplied = (o.kind == StopProcessor::Outcome::Internal || o.kind == StopProcessor::Outcome::Stopped)
+                     ? applyPendingNames() : 0;
   switch (o.kind) {
     case StopProcessor::Outcome::Dropped:
       break;
     case StopProcessor::Outcome::Internal:
-      // dlopen の透過処理。Stopped は出さない（UI からは Running のまま）。
+      // dlopen の透過処理。Stopped は出さない（UI からは Running のまま）。保留ブレイク（保存／名前予約）を
+      // 対象が suspend 中のうちに装着し終えてから cont する（StopProcessor はここでは cont しない）。
       emit(ev::ImagesChanged{o.pendingApplied, true});
-      if (o.breakpointsChanged) emit(ev::BreakpointsChanged{});
+      if (o.breakpointsChanged || napplied > 0) emit(ev::BreakpointsChanged{});
       setState(RunState::Running);
+      session_.stepper().cont();
       break;
     case StopProcessor::Outcome::AutoContinued:
       setState(RunState::Running); // auto の途中経過は公開しない
@@ -185,7 +192,7 @@ void Debugger::handleRawStop(const RawStop& raw) {
     case StopProcessor::Outcome::Stopped:
       stopInfo_ = o.info;
       if (o.imagesChanged || o.pendingApplied > 0) emit(ev::ImagesChanged{o.pendingApplied, false});
-      if (o.breakpointsChanged) emit(ev::BreakpointsChanged{});
+      if (o.breakpointsChanged || napplied > 0) emit(ev::BreakpointsChanged{});
       setState(RunState::Stopped);
       emit(ev::Stopped{o.info});
       break;
@@ -254,6 +261,7 @@ void Debugger::detachSession() {
   auto_.reset();
   stops_.reset();
   stopInfo_ = StopInfo();
+  pendingNames_.clear(); pendingNameImgCount_ = 0; // 新しい対象へ前セッションの予約は持ち越さない
   attached_ = false; pid_ = 0;
 }
 
@@ -286,6 +294,46 @@ void Debugger::evalThen(RequestId id, const AddrSpec& a, EvalApply apply) {
   }
   // 別スレッドで評価して UI を固めない（重い全イメージ探索は進捗つき・中止可）。
   if (!jobs_.start(id, a.expr(), std::move(apply))) finishErr(id, Msg::of(MsgId::ErrJobBusy));
+}
+
+// ロード後に解決しうる＝予約対象の式エラーか。未ロードのライブラリ（lib!name）か、どのイメージにも
+// まだ無いシンボル／注釈名のみ。ロード済みなのに不在・曖昧・構文エラーは予約しない。
+// Expression::fail() が ErrExprAt（文字位置つき）でくるむので、入れ子の "error" も辿る。
+bool Debugger::isReservableErr(const Msg& err) {
+  if (err.id == MsgId::ErrExprNoLib || err.id == MsgId::ErrExprSymNotFound) return true;
+  if (const MsgArg* a = err.find("error"))
+    if (auto p = std::get_if<std::shared_ptr<Msg>>(&a->value))
+      if (*p) return isReservableErr(**p);
+  return false;
+}
+
+int Debugger::reserveName(const std::string& expr, BpKind kind, const WatchParams& w) {
+  PendingNameInfo p;
+  p.pid = ++pendingNameSeq_;
+  p.expr = expr;
+  p.kind = kind;
+  p.watchSize = w.size; p.onRead = w.onRead; p.onWrite = w.onWrite;
+  pendingNames_.push_back(std::move(p));
+  pendingNameImgCount_ = session_.images().images().size(); // 次に dlopen が起きるまで再評価しない
+  return pendingNameSeq_;
+}
+
+int Debugger::applyPendingNames() {
+  if (pendingNames_.empty()) return 0;
+  size_t n = session_.images().images().size();
+  if (n == pendingNameImgCount_) return 0; // イメージ構成が不変＝解決状況も不変（全走査の無駄打ち回避）
+  pendingNameImgCount_ = n;
+  int applied = 0;
+  std::vector<PendingNameInfo> still;
+  for (auto& p : pendingNames_) {
+    uint64_t addr = 0; Msg e;
+    if (!evalSync(AddrSpec(p.expr), addr, e)) { still.push_back(std::move(p)); continue; } // まだ解決できない
+    const Breakpoint* bp = bps_.addKind(p.kind, addr, /*enabled=*/true, p.watchSize, p.onRead, p.onWrite);
+    if (bp) applied++;
+    else    still.push_back(std::move(p)); // HW スロット不足等 → 次の dlopen で再挑戦
+  }
+  pendingNames_.swap(still);
+  return applied;
 }
 
 } // namespace engine

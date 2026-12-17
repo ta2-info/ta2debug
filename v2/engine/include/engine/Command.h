@@ -26,7 +26,7 @@ struct StepOver {};
 struct Auto     { unsigned mask = 7; };              // 1=call 2=syscall 4=ret
 
 struct AddBreakpoint      { AddrSpec at; BpKind kind = BpKind::Soft; WatchParams watch; };
-struct RemoveBreakpoint   { BpRef ref; };
+struct RemoveBreakpoint   { BpRef ref; std::optional<int> reservedPid; }; // reservedPid あり=名前予約(P{pid})の取消
 struct ToggleEnabled      { BpRef ref; };
 struct ToggleBreakpointAt { uint64_t addr = 0; };    // b キー / クリック。あれば解除、無ければソフトで設定
 // 種別変換・移動・ウォッチ条件変更。失敗時は元の種別・アドレスへ巻き戻す（id は変わる）。

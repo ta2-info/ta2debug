@@ -167,7 +167,8 @@ std::vector<std::string> TextReport::syscallNames(const SyscallNameList& ns) con
   return out;
 }
 
-std::vector<std::string> TextReport::breakpoints(const std::vector<BreakpointInfo>& bps) const {
+std::vector<std::string> TextReport::breakpoints(const std::vector<BreakpointInfo>& bps,
+                                                 const std::vector<PendingNameInfo>& reserved) const {
   std::vector<std::string> out;
   out.push_back(tr_.tr(Msg::of(MsgId::UiBpCount).num("n", (int64_t)bps.size())));
   std::string en = tr_.tr(Msg::of(MsgId::UiEnabled)), dis = tr_.tr(Msg::of(MsgId::UiDisabled));
@@ -184,7 +185,10 @@ std::vector<std::string> TextReport::breakpoints(const std::vector<BreakpointInf
                on, (unsigned long long)b.hits, b.symbol.c_str());
     out.push_back(line);
   }
-  if (bps.empty()) out.push_back(tr_.tr(Msg::of(MsgId::UiBpNone)));
+  // 名前で予約した未解決ブレイク（未ロード待ち）も続けて出す。
+  for (const auto& p : reserved)
+    out.push_back(tr_.tr(Msg::of(MsgId::UiBpReserved).num("pid", p.pid).str("expr", p.expr)));
+  if (bps.empty() && reserved.empty()) out.push_back(tr_.tr(Msg::of(MsgId::UiBpNone)));
   return out;
 }
 

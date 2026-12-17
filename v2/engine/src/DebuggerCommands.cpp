@@ -3,6 +3,7 @@
 // g_message → CommandResult（Msg）に置き換えて移したもの。判定順・既定値は v1 のまま。
 #include "engine/Debugger.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <string>
@@ -150,8 +151,22 @@ void Debugger::exec(RequestId id, cmd::AddBreakpoint& c) {
     }
     if (!w.onRead && !w.onWrite) w.onWrite = true; // 既定は書込監視
   }
-  evalThen(id, c.at, [this, id, kind, w](bool ok, uint64_t addr, const Msg& eerr) {
-    if (!ok) { finishErr(id, exprError(eerr)); return; }
+  // 数値アドレスは予約対象外（式のみ）。式なら未ロード解決不能時に予約へ回せるよう控える。
+  bool canReserve = !c.at.isNumber();
+  std::string expr = canReserve ? c.at.expr() : std::string();
+  evalThen(id, c.at, [this, id, kind, w, canReserve, expr](bool ok, uint64_t addr, const Msg& eerr) {
+    if (!ok) {
+      // 未ロードのライブラリのシンボル／注釈名なら、失敗で終えず予約する（lldb の pending breakpoint 相当）。
+      if (canReserve && isReservableErr(eerr) && session_.isAttached()) {
+        int pid = reserveName(expr, kind, w);
+        CommandResult r;
+        r.ok = true; r.reservedPid = pid;
+        r.message = Msg::of(MsgId::BpReserved).num("pid", pid).str("expr", expr);
+        finish(id, std::move(r));
+        return;
+      }
+      finishErr(id, exprError(eerr)); return;
+    }
     CommandResult r;
     r.value = addr;
     if (kind == BpKind::Soft) {
@@ -195,6 +210,19 @@ void Debugger::withBreakId(RequestId id, const BpRef& ref, std::function<void(in
 }
 
 void Debugger::exec(RequestId id, cmd::RemoveBreakpoint& c) {
+  if (c.reservedPid) { // 名前予約（P{pid}）の取消
+    int pid = *c.reservedPid;
+    size_t before = pendingNames_.size();
+    pendingNames_.erase(std::remove_if(pendingNames_.begin(), pendingNames_.end(),
+                        [pid](const PendingNameInfo& p) { return p.pid == pid; }), pendingNames_.end());
+    if (pendingNames_.size() < before) {
+      emit(ev::BreakpointsChanged{}); // bl 表示の予約欄を更新
+      finishOk(id, Msg::of(MsgId::BpReserveCancelled).num("pid", pid));
+    } else {
+      finishErr(id, Msg::of(MsgId::ErrBpReserveNotFound));
+    }
+    return;
+  }
   withBreakId(id, c.ref, [this, id](int bid) {
     if (!bps_.remove(bid)) { finishErr(id, Msg::of(MsgId::ErrBpNotFound)); return; }
     CommandResult r;

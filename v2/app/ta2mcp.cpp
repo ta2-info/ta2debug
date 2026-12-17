@@ -60,8 +60,16 @@ class McpEngine {
 public:
   enum class Outcome { Stopped, Exited, TimedOut, Error };
 
+  // batch() を土台に、dlopen 追従フックだけ有効化する。これで未ロードのライブラリのシンボル／注釈名に
+  // 張った予約ブレイクが、ロードされた瞬間（そのコードを実行する前）に自動装着される。バッチ既定は
+  // notifier=false（次の停止まで張らない）だが、MCP は AI が対話駆動するので即時装着の方が使いやすい。
+  static EngineOptions mcpOptions() {
+    EngineOptions o = EngineOptions::batch();
+    o.dyldNotifier = true;
+    return o;
+  }
   McpEngine()
-    : dbg_(EngineOptions::batch()), tr_(loadCatalog(detectLocaleLang()), detectLocaleLang()),
+    : dbg_(mcpOptions()), tr_(loadCatalog(detectLocaleLang()), detectLocaleLang()),
       interp_(dbg_), report_(tr_, dbg_) {
     sub_ = dbg_.subscribe(&sink_);
   }
@@ -703,17 +711,17 @@ J toolsList() {
     schemaOf({{"addr","string","Address expression.",true}}));
   addTool(tools, "eval", "Evaluate an expression to a 64-bit value (hex + decimal).",
     schemaOf({{"expr","string","Expression (symbols, registers with $, hex, arithmetic).",true}}));
-  addTool(tools, "breakpoints", "List all breakpoints/watchpoints.", schemaOf({}));
+  addTool(tools, "breakpoints", "List all breakpoints/watchpoints. Returns {breakpoints:[...], reserved:[...]} where 'reserved' are name/expression breakpoints waiting for an unloaded library (pid = reservation number).", schemaOf({}));
   addTool(tools, "images", "List loaded images (main executable + libraries) with load addresses and slides.", schemaOf({}));
   addTool(tools, "segments", "List an image's segments (runtime addresses).", schemaOf({{"image","string","Image name; omit = main executable.",false}}));
 
   // ブレイク
-  addTool(tools, "set_breakpoint", "Set a breakpoint at an address expression (symbol or address). Returns the created breakpoint.",
-    schemaOf({{"at","string","Address expression or symbol (e.g. 'main', '0x100003f60').",true},{"hw","boolean","Use a hardware execution breakpoint (debug register).",false}}));
+  addTool(tools, "set_breakpoint", "Set a breakpoint at an address expression (symbol or address). Returns the created breakpoint. If the name/library is not loaded yet (e.g. a dlopen'd library symbol or an 'm'-registered annotation name), it is RESERVED and auto-applied once that image loads (result has reserved:true, pid); cancel with delete_breakpoint ref='P<pid>'.",
+    schemaOf({{"at","string","Address expression or symbol (e.g. 'main', '0x100003f60', 'libfoo.dylib!bar').",true},{"hw","boolean","Use a hardware execution breakpoint (debug register).",false}}));
   addTool(tools, "set_watchpoint", "Set a data watchpoint at an address expression.",
     schemaOf({{"at","string","Address expression.",true},{"size","integer","1/2/4/8 bytes (default 8).",false},{"on_read","boolean","Trap on read.",false},{"on_write","boolean","Trap on write (default true).",false}}));
   addTool(tools, "toggle_breakpoint", "Enable/disable a breakpoint by id (or address expression).", schemaOf({{"ref","string","#id or address expression.",true}}));
-  addTool(tools, "delete_breakpoint", "Delete a breakpoint by id (or address expression).", schemaOf({{"ref","string","#id or address expression.",true}}));
+  addTool(tools, "delete_breakpoint", "Delete a breakpoint by id (or address expression), or cancel a pending reservation with 'P<pid>'.", schemaOf({{"ref","string","#id, address expression, or 'P<pid>' for a reservation.",true}}));
 
   // メモリ書き込み
   addTool(tools, "write_memory", "Write raw bytes (hex) at an address expression.",
@@ -785,6 +793,11 @@ J setBreakpointTool(McpEngine& eng, const J* args) {
   if (!e.ok) return toolErr(e.error.empty() ? "failed to set breakpoint" : e.error);
   J o = J::object();
   o.set("ok", J::boolean(true));
+  if (e.result.reservedPid) { // 未ロード: 名前で予約（dlopen 時に自動装着）
+    o.set("reserved", J::boolean(true));
+    o.set("pid", J::integer(*e.result.reservedPid));
+    o.set("expr", J::string(at));
+  }
   if (e.result.breakpointId) {
     int id = *e.result.breakpointId;
     o.set("id", J::integer(id));
@@ -807,9 +820,27 @@ J setWatchpointTool(McpEngine& eng, const J* args) {
   McpEngine::Exec e = eng.execCmd("w " + at + " " + std::to_string(size) + " " + mode);
   if (!e.ok) return toolErr(e.error.empty() ? "failed to set watchpoint" : e.error);
   J o = J::object(); o.set("ok", J::boolean(true));
+  if (e.result.reservedPid) { // 未ロード: 名前で予約（dlopen 時に自動装着）
+    o.set("reserved", J::boolean(true));
+    o.set("pid", J::integer(*e.result.reservedPid));
+    o.set("expr", J::string(at));
+  }
   if (e.result.breakpointId) o.set("id", J::integer(*e.result.breakpointId));
   std::string msg = eng.tr().tr(e.result.message); if (!msg.empty()) o.set("message", J::string(msg));
   return toolJson(o);
+}
+
+// 名前で予約した未解決ブレイク（未ロード待ち）の配列。
+J jReserved(const std::vector<PendingNameInfo>& rs) {
+  J a = J::array();
+  for (const auto& p : rs) {
+    J o = J::object();
+    o.set("pid", J::integer(p.pid));
+    o.set("expr", J::string(p.expr));
+    o.set("kind", J::string(bpKindStr(p.kind)));
+    a.push(std::move(o));
+  }
+  return a;
 }
 
 bool handleToolCall(McpEngine& eng, const J& params, J& out) {
@@ -853,7 +884,8 @@ bool handleToolCall(McpEngine& eng, const J& params, J& out) {
   if (name == "stop_info")  { out = toolJson(jStop(eng, eng.dbg().stopInfo(), true)); return true; }
   if (name == "registers")  { out = toolJson(jRegisters(eng.dbg().registers((ThreadId)aInt(args, "thread", 0)))); return true; }
   if (name == "backtrace")  { out = toolJson(jBacktrace(eng, eng.dbg().backtrace((ThreadId)aInt(args, "thread", 0)))); return true; }
-  if (name == "breakpoints"){ out = toolJson(jBreakpoints(eng.dbg().breakpoints())); return true; }
+  if (name == "breakpoints"){ J o = J::object(); o.set("breakpoints", jBreakpoints(eng.dbg().breakpoints()));
+    o.set("reserved", jReserved(eng.dbg().pendingBreakpoints().names)); out = toolJson(o); return true; }
   if (name == "images")     { out = toolJson(jImages(eng.dbg().images())); return true; }
   if (name == "segments")   { out = toolJson(jSegments(eng.dbg().segments(aStr(args, "image")))); return true; }
   if (name == "disassemble") {
@@ -891,6 +923,7 @@ bool handleToolCall(McpEngine& eng, const J& params, J& out) {
     McpEngine::Exec e = eng.execCmd((name == "toggle_breakpoint" ? "bt " : "bd ") + ref);
     if (!e.ok) { out = toolErr(e.error.empty() ? "failed" : e.error); return true; }
     J o = J::object(); o.set("ok", J::boolean(true)); o.set("breakpoints", jBreakpoints(eng.dbg().breakpoints()));
+    o.set("reserved", jReserved(eng.dbg().pendingBreakpoints().names));
     out = toolJson(o); return true;
   }
 

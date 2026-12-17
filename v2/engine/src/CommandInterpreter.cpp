@@ -196,7 +196,14 @@ BpRef breakRef(const std::string& arg) {
 ParseResult hBreakDelete(Ctx c) {
   if (c.arg.empty()) return usage(c);
   cmd::RemoveBreakpoint r;
-  r.ref = breakRef(c.arg);
+  // P<n> は名前予約（未ロード待ち）の取消。それ以外は #id / アドレス式。
+  const std::string& a = c.arg;
+  if (a.size() >= 2 && (a[0] == 'P' || a[0] == 'p') &&
+      a.find_first_not_of("0123456789", 1) == std::string::npos) {
+    r.reservedPid = atoi(a.c_str() + 1);
+  } else {
+    r.ref = breakRef(a);
+  }
   return posted(c, r);
 }
 ParseResult hBreakToggle(Ctx c) {

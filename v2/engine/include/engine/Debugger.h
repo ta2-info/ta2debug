@@ -142,6 +142,13 @@ private:
   void refreshLocked();
   void evalThen(RequestId id, const AddrSpec& a, EvalApply apply);
   bool evalSync(const AddrSpec& a, uint64_t& out, Msg& err);
+  // 未ロードのライブラリのシンボル／注釈名を b/bh/w に渡されたとき予約する（v1 reserveNameBp）。返り値=予約番号。
+  int reserveName(const std::string& expr, BpKind kind, const WatchParams& w);
+  // 式エラーが「未ロードゆえ未解決」系か（ロード後に解決しうる＝予約対象）。構文エラー等は false。
+  static bool isReservableErr(const Msg& err);
+  // 予約のうち、いま式が解決できるものを張る（v1 applyPendingNameBreakpoints）。返り値=今回張れた件数。
+  // イメージ構成が増えたときだけ再評価する。handleRawStop（停止・dlopen 内部停止）から呼ぶ。
+  int applyPendingNames();
   static Msg exprError(const Msg& err) { return Msg::of(MsgId::ErrExpr).sub("error", err); }
   bool stoppedLocked() { return state_.load() == RunState::Stopped && session_.isAttached() && session_.stepper().stopped(); }
   // 表示スレッド t（0=停止スレッド）のスレッド状態。停止中でなければ nullptr。
@@ -203,6 +210,9 @@ private:
   StopInfo stopInfo_;                  // 直近の確定停止（stateMu_ 下）
   std::vector<std::string> launchArgs_;// 直近に :run で起動した対象の引数（再起動用）
   std::vector<InboxItem> deferred_;    // ジョブ走行中に来た RawStop / TargetExited（ジョブ完了後に処理）
+  std::vector<PendingNameInfo> pendingNames_; // 名前で予約した未解決ブレイク（未ロード待ち）
+  int pendingNameSeq_ = 0;             // 予約番号の採番
+  size_t pendingNameImgCount_ = 0;     // 直近に再評価したときのイメージ数（増えた時だけ再評価）
 
   std::mutex outMu_;                   // outbox_
   std::vector<DebugEvent> outbox_;     // 配信待ちの公開イベント

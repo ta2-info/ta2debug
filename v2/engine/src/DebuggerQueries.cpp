@@ -378,7 +378,7 @@ std::vector<BreakpointInfo> Debugger::breakpoints() {
 PendingInfo Debugger::pendingBreakpoints() {
   PendingInfo p;
   QueryLock lk(stateMu_, teardown_);
-  if (lk) p.count = bps_.pendingCount();
+  if (lk) { p.count = bps_.pendingCount(); p.names = pendingNames_; }
   return p;
 }
 

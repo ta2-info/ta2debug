@@ -15,7 +15,9 @@ StopProcessor::Outcome StopProcessor::process(const RawStop& raw) {
     out.imagesChanged = s_.refreshImages();
     out.pendingApplied = bps_.applyPending();
     out.breakpointsChanged = out.pendingApplied > 0;
-    s_.stepper().cont();
+    // ここでは cont しない。呼び出し側（Debugger::handleRawStop）が、名前予約ブレイクの解決（評価器を
+    // 持つのは上位）まで終えて対象がまだ suspend 中のうちに装着してから cont する。ここで cont すると
+    // 走り出した対象へ後追いで INT3 を書くことになり、dlopen 直後のコードを取りこぼす。
     return out;
   }
 

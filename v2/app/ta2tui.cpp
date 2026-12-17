@@ -344,7 +344,7 @@ private:
         if (Debugger::syscallNames(a.text, ns, err)) openOverlay(tr_.tr(Msg::of(MsgId::UiTitleSyscallNames)), report_.syscallNames(ns));
         else status_ = tr_.tr(err); break; }
       case UiAction::SetBaseRelative: baseRel_ = a.flag; status_ = tr_.tr(Msg::of(a.flag ? MsgId::UiBaseoffOn : MsgId::UiBaseoffOff)); break;
-      case UiAction::ShowBreakpoints: openOverlay(tr_.tr(Msg::of(MsgId::UiTitleBreakpoints)), report_.breakpoints(dbg_.breakpoints())); break;
+      case UiAction::ShowBreakpoints: openOverlay(tr_.tr(Msg::of(MsgId::UiTitleBreakpoints)), report_.breakpoints(dbg_.breakpoints(), dbg_.pendingBreakpoints().names)); break;
       case UiAction::ShowImages: openOverlay(tr_.tr(Msg::of(MsgId::UiTitleImages)), report_.images(dbg_.images())); break;
       case UiAction::ShowSegments: openOverlay(tr_.tr(Msg::of(MsgId::UiTitleSegments)), report_.segments(dbg_.segments(a.text))); break;
       case UiAction::ShowSymbols: { // 対話シンボル一覧（絞込・並び替え・Enter でブレイク）

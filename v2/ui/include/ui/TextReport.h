@@ -44,7 +44,8 @@ public:
   std::vector<std::string> syscallWatch(const engine::SyscallWatchStatus& st) const;
   std::vector<std::string> syscallStop(const engine::SyscallWatchStatus& st) const;
   std::vector<std::string> syscallNames(const engine::SyscallNameList& ns) const;
-  std::vector<std::string> breakpoints(const std::vector<engine::BreakpointInfo>& bps) const;
+  std::vector<std::string> breakpoints(const std::vector<engine::BreakpointInfo>& bps,
+                                       const std::vector<engine::PendingNameInfo>& reserved = {}) const;
   std::vector<std::string> images(const std::vector<engine::ImageInfo>& imgs) const;
   std::vector<std::string> segments(const engine::SegmentList& sl) const;
   std::vector<std::string> symbols(const engine::SymbolPage& sp) const;
