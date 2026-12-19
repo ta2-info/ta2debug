@@ -21,6 +21,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -145,11 +146,20 @@ private:
   uint64_t stopPc_ = 0;
   std::vector<uint8_t> stopState_;
 
-  // ステップ状態（単一スレッド対象を前提）
-  bool singleStepping_ = false; // いま TF/SS を立てて 1 命令実行中
-  bool stopAfterStep_ = false;  // そのステップ後に停止するか（step=真, cont のまたぎ=偽）
-  bool rearmValid_ = false;     // 次のトラップ後に張り直すソフトブレイク
-  uint64_t rearmAddr_ = 0;
+  // ステップ状態（スレッド別）。非ストップのため複数スレッドが同時に単一ステップ中になり得る
+  // （例: 新スレッド追従フック _pthread_start を多数スレッドがほぼ同時に踏む）。グローバル 1 組だと
+  // 別スレッドの INT3 命中を自分のステップ完了と取り違え、rip を命令先頭へ戻さず命令途中から再開して
+  // スタックを壊す。そこでステップ状態はスレッド単位で持つ。キーが在る＝そのスレッドが単一ステップ中。
+  struct StepCtx {
+    bool stopAfter = false;   // そのステップ後に停止するか（step=真, cont のまたぎ=偽）
+    bool rearmValid = false;  // 次のトラップ後に張り直すソフトブレイク
+    uint64_t rearmAddr = 0;
+  };
+  std::map<thread_act_t, StepCtx> stepping_;
+  // ソフトブレイク番地ごとの「いま何スレッドがまたぎステップ中か」。先頭が外したバイトを誰かが途中で
+  // 張り直すと、ステップ中の別スレッドがその INT3 を踏んで命令を 1 つ飛ばし（rsp が 8 ズレ）クラッシュ
+  // する。そこで「最後のステッパが抜けるまで張り直さない」（参照カウント）。
+  std::map<uint64_t, int> stepOverCount_;
   bool tempValid_ = false;      // stepOver / エントリ停止の一時ブレイク
   uint64_t tempAddr_ = 0;
   std::set<int> hwRearmIds_;    // 次のトラップ後に反映を戻す HW ブレイク/ウォッチの id（またぎステップ中）

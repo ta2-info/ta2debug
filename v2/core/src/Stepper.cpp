@@ -75,7 +75,7 @@ void Stepper::releaseForDetach() {
     bps_.removeAll();
     writeHwToThreads(); // デバッグレジスタも全消去
     setStep(stopThread_, false);
-    singleStepping_ = false; rearmValid_ = false; tempValid_ = false; hwRearmIds_.clear(); watchStepId_ = -1;
+    stepping_.clear(); stepOverCount_.clear(); tempValid_ = false; hwRearmIds_.clear(); watchStepId_ = -1;
     target_.resume();
     stopped_ = false; manualStop_ = false;
   } else if (stopped_) {
@@ -261,14 +261,17 @@ kern_return_t Stepper::onException(thread_act_t thread, exception_type_t exc,
     stopCode0_ = (n > 0) ? codes[0] : 0;
     stopCode1_ = (n > 1) ? codes[1] : 0;
     lastWatchId_ = -1;
-    // またぎステップ中に別スレッドがクラッシュした等の保留があれば戻しておく
-    if (rearmValid_) { bps_.addSoft(rearmAddr_); rearmValid_ = false; }
+    // クラッシュで全ステップを中断。またぎ中に外していたソフトブレイクを全部戻し、TF/SS を落として
+    // 状態を捨てる（この後ユーザは detach か cont=シグナル通過で終了する）。
+    for (auto& kv : stepping_) setStep(kv.first, false);
+    for (auto& kv : stepOverCount_) bps_.addSoft(kv.first);
+    stepOverCount_.clear();
+    stepping_.clear();
     if (!hwRearmIds_.empty()) {
       for (int id : hwRearmIds_) bps_.hwTransientEnable(id);
       hwRearmIds_.clear();
       writeHwToThreads();
     }
-    if (singleStepping_) { singleStepping_ = false; setStep(thread, false); }
     stopPc_ = pc;
 
     target_.getThreadState(thread, stopState_.data());
@@ -290,16 +293,25 @@ kern_return_t Stepper::onException(thread_act_t thread, exception_type_t exc,
   }
 
   stopExc_ = 0; // 通常のブレイク/ステップ停止
-  bool wasStepping = singleStepping_;
+  // このスレッドが単一ステップ中だったか（スレッド別）。別スレッドの状態に惑わされない。
+  auto stepIt = stepping_.find(thread);
+  bool wasStepping = (stepIt != stepping_.end());
   lastWatchId_ = -1; // 既定。ウォッチ命中時のみ下で設定
 
   // SS/TF は HW ブレイクの書き戻しより先に落とす。arm64 では SS が立ったままの debug state を
   // writeHwToThreads で書き戻すと、カーネルが次の 1 命令ぶんのステップを再予約し、
   // cont でまたいだ直後に余計なステップ例外で止まる（HW 実行ブレイクの c で +4 停止）。
-  if (wasStepping) { singleStepping_ = false; setStep(thread, false); }
-
-  // 直前に外したソフトブレイクを張り直す（1 命令進んだ後）
-  if (rearmValid_) { bps_.addSoft(rearmAddr_); rearmValid_ = false; }
+  if (wasStepping) {
+    setStep(thread, false);
+    // このスレッドのまたぎ対象。最後のステッパが抜けたらソフトブレイクを張り直す（参照カウント）。
+    if (stepIt->second.rearmValid) {
+      auto cit = stepOverCount_.find(stepIt->second.rearmAddr);
+      if (cit != stepOverCount_.end() && --cit->second <= 0) {
+        stepOverCount_.erase(cit);
+        bps_.addSoft(stepIt->second.rearmAddr);
+      }
+    }
+  }
   // またぎステップ中だけ外していた HW ブレイク/ウォッチを戻す（タスクは suspend 済み）
   if (!hwRearmIds_.empty()) {
     for (int id : hwRearmIds_) bps_.hwTransientEnable(id);
@@ -308,7 +320,9 @@ kern_return_t Stepper::onException(thread_act_t thread, exception_type_t exc,
   }
 
   if (wasStepping) {
-    if (!stopAfterStep_) {
+    bool stopAfter = stepIt->second.stopAfter;
+    stepping_.erase(stepIt); // このスレッドのステップ完了
+    if (!stopAfter) {
       // cont で bp をまたいだだけ → ユーザ停止せず走行継続
       target_.resume();
       return KERN_SUCCESS;
@@ -318,7 +332,10 @@ kern_return_t Stepper::onException(thread_act_t thread, exception_type_t exc,
     // 新規のソフトブレイク #BP。PC を命令先頭へ戻す。
     uint64_t at = pc - a.softBreakPcBackup();
     const Breakpoint* hwb = bps_.userAt(pc); // HW は PC が命令そのもの（巻き戻し不要）
-    if (bps_.has(at) || (tempValid_ && at == tempAddr_)) {
+    // at がいま別スレッドのまたぎで一時除去中でも、この命中は本物のブレイク命中（除去前に踏んで
+    // 例外が後から届いた）。取りこぼすと rip を戻さず命令途中から再開してスタックを壊す。
+    bool beingStepped = stepOverCount_.count(at) != 0;
+    if (bps_.has(at) || beingStepped || (tempValid_ && at == tempAddr_)) {
       a.setPc(ts.data(), at);
       target_.setThreadState(thread, ts.data());
       stopPc_ = at;
@@ -383,12 +400,15 @@ void Stepper::applyResume(Resume d, thread_act_t thread) {
   //   SW: INT3 をいったん外し、1 命令後に張り直す（rearmValid_）。
   //   HW: デバッグレジスタ反映を一瞬外し、1 命令後に戻す（hwRearmIds_）。
   // どちらも「外す → 単一ステップ → 戻す」の同じ所作で、x86/arm64 共通に扱える。
-  auto uncoverBreakAtPc = [&]() -> bool {
+  auto uncoverBreakAtPc = [&](StepCtx& sc) -> bool {
     bool covered = false;
     bool hwTouched = false;
-    if (bps_.has(stopPc_)) {
-      bps_.removeSoft(stopPc_);
-      rearmValid_ = true; rearmAddr_ = stopPc_;
+    // ソフトブレイク上なら、またぐ間だけ外す。複数スレッドが同じ番地を同時にまたぐ場合、先頭だけが
+    // 実際に外し、以降は参照カウントを増やすだけ（最後の 1 つが抜けるまで張り直さない）。
+    if (bps_.has(stopPc_) || stepOverCount_.count(stopPc_)) {
+      if (bps_.has(stopPc_)) bps_.removeSoft(stopPc_);
+      stepOverCount_[stopPc_]++;
+      sc.rearmValid = true; sc.rearmAddr = stopPc_;
       covered = true;
     }
     const Breakpoint* ub = bps_.userAt(stopPc_);
@@ -408,9 +428,11 @@ void Stepper::applyResume(Resume d, thread_act_t thread) {
   };
 
   auto stepOverBreakThenRun = [&](bool stopAfter) {
-    bool covered = uncoverBreakAtPc();
+    StepCtx sc;
+    bool covered = uncoverBreakAtPc(sc);
     if (covered || stopAfter) {
-      singleStepping_ = true; stopAfterStep_ = stopAfter;
+      sc.stopAfter = stopAfter;
+      stepping_[thread] = sc; // このスレッドを単一ステップ登録（スレッド別）
       setStep(thread, true);
     } else {
       setStep(thread, false);
@@ -423,13 +445,14 @@ void Stepper::applyResume(Resume d, thread_act_t thread) {
       stepOverBreakThenRun(false);
       break;
 
-    case Resume::Step:
+    case Resume::Step: {
       // bp 上なら外して鳴らさず 1 命令、着地で停止
-      uncoverBreakAtPc();
-      singleStepping_ = true; stopAfterStep_ = true;
+      StepCtx sc; uncoverBreakAtPc(sc); sc.stopAfter = true;
+      stepping_[thread] = sc;
       setStep(thread, true);
       target_.resume();
       break;
+    }
 
     case Resume::StepOver: {
       // 現在命令を 1 つ逆アセンブルして call なら戻り先に一時 bp を置いて継続
@@ -445,8 +468,8 @@ void Stepper::applyResume(Resume d, thread_act_t thread) {
         bps_.addSoft(tempAddr_);
         stepOverBreakThenRun(false); // 継続（戻り先 bp で止まる）
       } else {
-        uncoverBreakAtPc();
-        singleStepping_ = true; stopAfterStep_ = true;
+        StepCtx sc; uncoverBreakAtPc(sc); sc.stopAfter = true;
+        stepping_[thread] = sc;
         setStep(thread, true);
         target_.resume();
       }
@@ -457,7 +480,7 @@ void Stepper::applyResume(Resume d, thread_act_t thread) {
       bps_.removeAll();
       writeHwToThreads(); // デバッグレジスタも全消去
       setStep(thread, false);
-      singleStepping_ = false; rearmValid_ = false; tempValid_ = false; hwRearmIds_.clear(); watchStepId_ = -1;
+      stepping_.clear(); stepOverCount_.clear(); tempValid_ = false; hwRearmIds_.clear(); watchStepId_ = -1;
       target_.resume();
       { std::lock_guard<std::mutex> lk(m_); detachAck_ = true; }
       ackCv_.notify_one();
