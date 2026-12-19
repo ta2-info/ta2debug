@@ -44,6 +44,9 @@ public:
   const Breakpoint* addWatch(uint64_t addr, int size, bool onRead, bool onWrite);
   int hwCapacity() const { return target_.arch().hwBreakCount(); }  // 実行ブレイク用レジスタ本数
   int watchCapacity() const { return target_.arch().hwWatchCount(); } // ウォッチ用レジスタ本数
+  // 有効な HW ブレイク/ウォッチが 1 つでもあるか（デバッグレジスタはスレッド単位なので、
+  // あるときだけ新スレッド生成を追従して全スレッドへ貼り直す必要がある。無ければソフトのみ＝プロセス共通）。
+  bool hasAnyHw() const;
   bool removeId(int id);        // id 指定で削除（物理的にも外す）
   bool removeAddr(uint64_t addr);
   bool setEnabled(int id, bool on);

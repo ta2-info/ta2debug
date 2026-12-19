@@ -127,6 +127,15 @@ public:
   // 直近の停止が dyld のイメージ通知（dlopen 等）由来か。true ならメインは画面に出さず
   // イメージ更新＋保留ブレイク装着をして即 cont する（ユーザには止まって見えない）。
   bool stopIsImageLoad() const { return stopIsImageLoad_; }
+
+  // pthread の新スレッド入口（_pthread_start）に内部ソフトブレイクを 1 本置く。HW ブレイク/ウォッチが
+  // あるときだけ張る（デバッグレジスタはスレッド単位なので、設定後に生まれた新スレッドには自動では
+  // 乗らない）。新スレッドがユーザ関数を実行する直前にここで内部停止が来るので、上位がその新スレッドへ
+  // HW を貼り直してから即 cont できる。停止中（タスク suspend 済み）に呼ぶこと。冪等。
+  void ensureThreadNotifier();
+  // 直近の停止が _pthread_start 通知（新スレッド生成）由来か。true ならメインは画面に出さず
+  // HW ブレイクを全スレッドへ貼り直して即 cont する（ユーザには止まって見えない）。
+  bool stopIsThreadStart() const { return stopIsThreadStart_; }
   // アドレスを "image 0x.. func+0xNN"（無ければ "image 0x.." / 空）に整形（ステータス用）
   std::string describe(uint64_t addr);
   // アドレスの「正体」を推定して複数行で返す（:what）。イメージ内なら セグメント/セクション/
@@ -288,10 +297,16 @@ private:
   bool stopIsSyscallCatch_ = false; // 直近の停止が syscall 停止キャッチポイント由来か（表示用）
   uint64_t dyldNotifyAddr_ = 0;     // dyld イメージ通知フックのアドレス（内部キャッチポイント）。0=未設置
   bool stopIsImageLoad_ = false;    // 直近の停止が dyld イメージ通知由来か（dlopen 等の内部停止）
+  uint64_t threadNotifyAddr_ = 0;   // _pthread_start フックのアドレス（新スレッド追従用の内部キャッチポイント）。0=未設置
+  bool stopIsThreadStart_ = false;  // 直近の停止が _pthread_start 通知由来か（新スレッド生成の内部停止）
   std::string scStopCaught_;        // そのとき発火した syscall/トラップ名（stopReason 用）
 
   // 全スレッドのデバッグレジスタへ HW ブレイク集合を書き込む（呼び出し側がタスク停止を保証する）
   void writeHwToThreads();
+  // _pthread_start フックを外す（HW ブレイクが 0 本になったとき）。停止中に呼ぶこと。
+  void removeThreadNotifier();
+  // _pthread_start の実行時アドレスを解決（新スレッド入口。libsystem_pthread 優先）。0=不明。
+  uint64_t resolvePthreadStart();
   // メイン実行ファイル（MH_EXECUTE）のエントリ点を実行時アドレスで返す（0=不明）。:run の初期停止用。
   uint64_t findEntryPoint();
   // ウォッチ命中か判定し、鳴ったウォッチ（無ければ nullptr）を返す。DR6 の発火ビットはクリアする。
