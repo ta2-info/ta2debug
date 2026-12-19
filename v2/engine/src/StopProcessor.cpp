@@ -96,6 +96,7 @@ StopInfo StopProcessor::buildStopInfo(const AutoRunner::Verdict& av) {
   info.reason = stopReasonMsg(cur);
   SyscallCall sc;
   if (s_.syscallAtStop(sc)) info.syscall = sc;
+  info.callAnnotation = s_.callAnnotationAtStop(); // PC が call で既知関数/objc_msgSend なら引数注釈
   info.autoStop = av.why;
   info.autoSteps = av.steps;
 

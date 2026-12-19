@@ -1,10 +1,16 @@
 #include "core/TargetSession.h"
 
+#include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
+#include <dlfcn.h>
 #include <mach/mach_vm.h>
 #include <mach-o/loader.h>
+
+#include "core/BranchResolver.h"
+#include "core/Disassembler.h"
 
 namespace ta2 {
 
@@ -161,6 +167,159 @@ std::string TargetSession::symbolName(uint64_t addr) {
 bool TargetSession::syscallAtStop(SyscallCall& out) {
   if (!stepper_.stopped()) return false;
   return decodeSyscallAt(target_, bps_, stepper_.stopPc(), stepper_.stopState().data(), out);
+}
+
+namespace {
+// 文字列を引数にとる既知関数の表（v1 Session と同一）。strMask のビット i が立てば第 i 引数が C 文字列。
+// handleMask: dlopen ハンドル(RTLD_*) / sizeMask: サイズ(10進) / valMask: バイト値(memset の fill)。
+struct StrApi { const char* name; unsigned strMask; unsigned handleMask; unsigned sizeMask; unsigned valMask; };
+const StrApi kStrApis[] = {
+  {"dlsym", 1u<<1, 1u<<0}, {"dlopen", 1u<<0},
+  {"strcmp",(1u<<0)|(1u<<1)}, {"strncmp",(1u<<0)|(1u<<1)}, {"strcasecmp",(1u<<0)|(1u<<1)}, {"strncasecmp",(1u<<0)|(1u<<1)},
+  {"strcpy",1u<<1}, {"strncpy",1u<<1}, {"stpcpy",1u<<1}, {"strcat",(1u<<0)|(1u<<1)}, {"strncat",(1u<<0)|(1u<<1)},
+  {"strlen",1u<<0}, {"strstr",(1u<<0)|(1u<<1)}, {"strcasestr",(1u<<0)|(1u<<1)}, {"strchr",1u<<0}, {"strrchr",1u<<0}, {"strdup",1u<<0},
+  {"strtol",1u<<0}, {"strtoul",1u<<0}, {"strtoll",1u<<0}, {"strtod",1u<<0}, {"atoi",1u<<0}, {"atol",1u<<0}, {"atof",1u<<0},
+  {"getenv",1u<<0}, {"setenv",(1u<<0)|(1u<<1)}, {"unsetenv",1u<<0}, {"putenv",1u<<0}, {"system",1u<<0}, {"popen",(1u<<0)|(1u<<1)},
+  {"open",1u<<0}, {"openat",1u<<1}, {"fopen",(1u<<0)|(1u<<1)}, {"freopen",(1u<<0)|(1u<<1)}, {"access",1u<<0},
+  {"stat",1u<<0}, {"lstat",1u<<0}, {"unlink",1u<<0}, {"remove",1u<<0}, {"mkdir",1u<<0}, {"rmdir",1u<<0}, {"chdir",1u<<0}, {"chmod",1u<<0},
+  {"puts",1u<<0}, {"fputs",1u<<0}, {"perror",1u<<0}, {"printf",1u<<0}, {"fprintf",1u<<1}, {"sprintf",1u<<1}, {"snprintf",1u<<2},
+  {"getprop",1u<<0}, {"__system_property_get",1u<<0},
+  {"malloc",0,0,1u<<0}, {"valloc",0,0,1u<<0}, {"calloc",0,0,(1u<<0)|(1u<<1)}, {"realloc",0,0,1u<<1}, {"reallocf",0,0,1u<<1},
+  {"aligned_alloc",0,0,(1u<<0)|(1u<<1)}, {"posix_memalign",0,0,(1u<<1)|(1u<<2)},
+  {"memcpy",0,0,1u<<2}, {"memmove",0,0,1u<<2}, {"memcmp",0,0,1u<<2}, {"bcopy",0,0,1u<<2}, {"bzero",0,0,1u<<1},
+  {"memset",0,0,1u<<2,1u<<1}, {"memset_chk",0,0,1u<<2,1u<<1}, {"memcpy_chk",0,0,1u<<2}, {"memmove_chk",0,0,1u<<2},
+  {"strcpy_chk",1u<<1}, {"stpcpy_chk",1u<<1}, {"strcat_chk",(1u<<0)|(1u<<1)}, {"strncpy_chk",1u<<1,0,1u<<2}, {"strncat_chk",(1u<<0)|(1u<<1),0,1u<<2},
+};
+} // namespace
+
+std::string TargetSession::describeCallArgs(uint64_t target) {
+  if (!stepper_.stopped() || !target_.isAttached() || target == 0) return std::string();
+  Arch& a = target_.arch();
+  const void* st = stepper_.stopState().data();
+
+  std::string sym = symbolName(target);
+  if (sym.empty()) return std::string();
+  size_t sp = sym.find(" [");                       // " [stub]" を剥がす
+  if (sp != std::string::npos) sym = sym.substr(0, sp);
+  size_t plus = sym.find('+');
+  if (plus != std::string::npos) sym = sym.substr(0, plus);
+  while (!sym.empty() && sym[0] == '_') sym.erase(sym.begin());
+
+  // --- Objective-C: objc_msgSend 系は 第1引数=レシーバ, 第2引数=セレクタ(SEL=メソッド名の C 文字列) ---
+  {
+    bool isSuper = (sym == "objc_msgSendSuper" || sym == "objc_msgSendSuper2" ||
+                    sym.rfind("objc_msgSendSuper2$", 0) == 0 || sym.rfind("objc_msgSendSuper$", 0) == 0);
+    bool isSelStub = sym.rfind("objc_msgSend$", 0) == 0; // arm64 セレクタスタブ ABI（名前にセレクタ）
+    bool isSend = isSuper || isSelStub || sym == "objc_msgSend" ||
+                  sym == "objc_msgSend_stret" || sym == "objc_msgSend_fpret";
+    if (isSend) {
+      std::string stubSel;
+      { size_t d = sym.find('$'); if (d != std::string::npos) stubSel = sym.substr(d + 1); }
+      std::string dispName = stubSel.empty() ? sym : sym.substr(0, sym.find('$'));
+      auto readPtr = [&](uint64_t at, uint64_t& out) -> bool {
+        out = 0; size_t n = 0; target_.readMemory(at, &out, 8, &n); return n >= 8;
+      };
+      auto classNameAt = [&](uint64_t addr) -> std::string {
+        if (!addr) return std::string();
+        std::string s = symbolName(addr);
+        if (s.rfind("OBJC_CLASS_$_", 0) != 0) return std::string();
+        s = s.substr(13);
+        size_t p2 = s.find('+'); if (p2 != std::string::npos) s = s.substr(0, p2);
+        return s;
+      };
+      std::string method = stubSel;
+      if (method.empty()) {
+        uint64_t selp = a.callArgReg(st, 1);
+        if (selp) {
+          char sb[128] = {}; size_t n = 0; target_.readMemory(selp, sb, sizeof(sb) - 1, &n);
+          for (size_t i = 0; i < sizeof(sb) - 1 && sb[i]; i++) {
+            unsigned char c = (unsigned char)sb[i];
+            if (!isprint(c)) { method.clear(); break; }
+            method += (char)c; if (method.size() > 80) break;
+          }
+        }
+      }
+      uint64_t recv = a.callArgReg(st, 0);
+      std::string cls; char kind = ' ';
+      if (isSuper) {
+        uint64_t sup = 0;
+        if (recv && readPtr(recv + 8, sup)) { cls = classNameAt(sup); kind = '-'; }
+      } else {
+        cls = classNameAt(recv);
+        if (!cls.empty()) kind = '+';
+        else { uint64_t isa = 0; if (recv && readPtr(recv, isa)) { cls = classNameAt(isa & a.objcIsaMask()); if (!cls.empty()) kind = '-'; } }
+      }
+      if (method.empty() && cls.empty()) return std::string();
+      char rb[24]; snprintf(rb, sizeof(rb), "0x%llx", (unsigned long long)recv);
+      std::string out = dispName + "  ";
+      if (kind != ' ') out += kind;
+      out += "[" + (cls.empty() ? std::string(rb) : cls) + " " + (method.empty() ? std::string("?") : method) + "]";
+      return out;
+    }
+  }
+
+  const StrApi* api = nullptr;
+  for (const auto& s : kStrApis) if (sym == s.name) { api = &s; break; }
+  if (!api) return std::string();
+
+  auto cstr = [&](uint64_t p) -> std::string {
+    if (!p) return "NULL";
+    char buf[128] = {}; size_t n = 0;
+    if (!target_.readMemory(p, buf, sizeof(buf) - 1, &n) && n == 0) return "?";
+    std::string out = "\"";
+    for (size_t i = 0; i < sizeof(buf) - 1 && buf[i]; i++) {
+      unsigned char c = (unsigned char)buf[i];
+      if (c == '\n') out += "\\n"; else if (c == '\t') out += "\\t";
+      else if (isprint(c)) out += (char)c; else { char h[5]; snprintf(h, sizeof(h), "\\x%02x", c); out += h; }
+      if (out.size() > 80) { out += "…"; break; }
+    }
+    return out + "\"";
+  };
+  auto dlHandle = [](uint64_t v) -> const char* {
+    if (v == (uint64_t)(intptr_t)RTLD_NEXT)    return "RTLD_NEXT";
+    if (v == (uint64_t)(intptr_t)RTLD_DEFAULT) return "RTLD_DEFAULT";
+    if (v == (uint64_t)(intptr_t)RTLD_SELF)    return "RTLD_SELF";
+#ifdef RTLD_MAIN_ONLY
+    if (v == (uint64_t)(intptr_t)RTLD_MAIN_ONLY) return "RTLD_MAIN_ONLY";
+#endif
+    return nullptr;
+  };
+
+  unsigned any = api->strMask | api->handleMask | api->sizeMask | api->valMask;
+  int maxArg = 0;
+  for (int i = 0; i < 6; i++) if (any & (1u << i)) maxArg = i;
+  std::string args;
+  for (int i = 0; i <= maxArg; i++) {
+    if (i) args += ", ";
+    uint64_t v = a.callArgReg(st, i);
+    char hex[24]; snprintf(hex, sizeof(hex), "0x%llx", (unsigned long long)v);
+    const char* hc = (api->handleMask & (1u << i)) ? dlHandle(v) : nullptr;
+    if (api->strMask & (1u << i)) args += std::string(hex) + " " + cstr(v);
+    else if (hc) args += hc;
+    else if (api->sizeMask & (1u << i)) args += std::to_string((unsigned long long)v);
+    else if (api->valMask & (1u << i)) {
+      unsigned b = (unsigned)(v & 0xff);
+      char vb[24]; snprintf(vb, sizeof(vb), "%u", b); args += vb;
+      if (isprint(b)) { args += " '"; args += (char)b; args += "'"; }
+    } else args += hex;
+  }
+  return sym + "(" + args + ")";
+}
+
+std::string TargetSession::callAnnotationAtStop() {
+  if (!stepper_.stopped() || !target_.isAttached()) return std::string();
+  uint64_t pc = stepper_.stopPc();
+  uint8_t code[16] = {}; size_t got = 0;
+  if (!target_.readMemory(pc, code, sizeof(code), &got) || !got) return std::string();
+  bps_.maskInto(pc, code, got); // bp 上の call は BRK/INT3 に化けているので元命令に戻してから判定
+  Disassembler dis(target_.arch());
+  auto in = dis.disasm(code, got, pc, 1);
+  if (in.empty() || in[0].kind != InsnKind::Call) return std::string();
+  uint64_t tgt = 0;
+  if (in[0].hasCallTarget) tgt = in[0].callTarget;
+  else if (in[0].indirect) { if (!resolveIndirectTarget(target_, in[0], stepper_.stopState().data(), tgt)) return std::string(); }
+  else return std::string();
+  return describeCallArgs(tgt);
 }
 
 bool TargetSession::evalReadRegister(const std::string& loweredName, uint64_t& out) {

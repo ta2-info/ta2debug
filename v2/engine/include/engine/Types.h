@@ -113,6 +113,7 @@ struct StopInfo {
   std::string syscallCaught;                // :scstop で捕捉した名前
   Msg reason;                               // stopReasonMsg（例外 / syscall キャッチ。通常停止は空）
   std::optional<SyscallCall> syscall;       // PC が syscall / svc のときの呼び出し内容
+  std::string callAnnotation;               // PC が call で飛び先が既知関数/objc_msgSend のときの注釈（空=なし）
   AutoStop autoStop = AutoStop::None; long autoSteps = 0;
   std::vector<Msg> notes;                   // 保存ブレイクの復元件数など
 };

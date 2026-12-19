@@ -98,6 +98,14 @@ public:
   // 停止中でない・該当しないなら false。
   bool syscallAtStop(SyscallCall& out);
 
+  // 飛び先 target が「文字列を引数にとる既知関数（dlsym/strcmp/getenv 等）」または objc_msgSend 系なら、
+  // 停止中のレジスタから引数を読んで "dlsym(0x.., \"foo\")" / "objc_msgSend  +[NSString length]" の
+  // ように整形して返す。該当しなければ空文字。停止中のみ有効。
+  std::string describeCallArgs(uint64_t target);
+  // 停止位置が call 命令なら、その飛び先（直値 / 間接は BranchResolver で解決）に describeCallArgs を
+  // 適用した注釈を返す。call でない・解決不能・該当関数でなければ空文字。停止中のみ有効。
+  std::string callAnnotationAtStop();
+
   // 実行時アドレスのソース位置（dSYM / debug map の DWARF 行情報）。見つかれば true
   // （out.text にソース行も）。
   bool sourceLineFor(uint64_t addr, SourceLoc& out);

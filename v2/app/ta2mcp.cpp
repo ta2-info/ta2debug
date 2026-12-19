@@ -375,6 +375,7 @@ J jStop(McpEngine& eng, const StopInfo& si, bool withBacktrace) {
   if (!si.syscallCaught.empty()) o.set("syscallCaught", J::string(si.syscallCaught));
   std::string reason = eng.tr().tr(si.reason); if (!reason.empty()) o.set("reason", J::string(reason));
   if (si.syscall) o.set("syscall", jSyscall(*si.syscall));
+  if (!si.callAnnotation.empty()) o.set("callAnnotation", J::string(si.callAnnotation));
   if (si.autoStop != AutoStop::None) { o.set("autoStop", J::string(autoStopStr(si.autoStop))); o.set("autoSteps", J::integer((long long)si.autoSteps)); }
   J notes = J::array();
   for (const auto& m : si.notes) { std::string t = eng.tr().tr(m); if (!t.empty()) notes.push(J::string(t)); }

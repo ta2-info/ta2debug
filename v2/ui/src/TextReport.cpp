@@ -81,6 +81,7 @@ std::vector<std::string> TextReport::stopReport(const StopInfo& si,
   }
   std::string reason = stopReason(si);
   if (!reason.empty()) out.push_back(reason);
+  if (!si.callAnnotation.empty()) out.push_back("→ call: " + si.callAnnotation);
   for (const auto& l : backtrace(frames)) out.push_back(l);
   return out;
 }
