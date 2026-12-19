@@ -33,6 +33,7 @@ RawStop Stepper::rawStop() const {
   r.syscallCatch = stopIsSyscallCatch_;
   if (stopIsSyscallCatch_) r.syscallName = scStopCaught_;
   r.imageLoad = stopIsImageLoad_;
+  r.threadStart = stopIsThreadStart_;
   r.manual = manualStop_;
   return r;
 }
@@ -91,6 +92,7 @@ void Stepper::releaseForDetach() {
     target_.resume();
   }
   stopIsImageLoad_ = false; // v1 Session::detach の末尾と同じ（次の対象へ内部停止フラグを持ち越さない）
+  stopIsThreadStart_ = false;
 }
 
 // dtrace の stop() で既にカーネルが対象タスクを suspend 済みの状態で呼ばれる（consumer スレッド）。
@@ -151,6 +153,9 @@ void Stepper::syncHwBreaks() {
   bool needSuspend = !stopped_.load(); // 停止中はタスク凍結済み。実行中なら一瞬止める。
   if (needSuspend) target_.suspend();
   writeHwToThreads();
+  // HW ブレイクの有無に合わせて、新スレッド追従フック（_pthread_start）を張る/外す。
+  // これで HW ブレイク設定直後に生成される新スレッドも、生成時に自動で武装される。
+  threadNotifier_.ensure();
   if (needSuspend) target_.resume();
 }
 
@@ -242,6 +247,7 @@ kern_return_t Stepper::onException(thread_act_t thread, exception_type_t exc,
   target_.suspend(); // 判断・停止中はタスク全体を凍結
   stopIsSyscallCatch_ = false; // 例外由来の停止（syscall キャッチではない）
   stopIsImageLoad_ = false;    // 既定。dyld 通知フック命中時のみ下で true
+  stopIsThreadStart_ = false;  // 既定。_pthread_start 通知フック命中時のみ下で true
 
   std::vector<uint8_t> ts(a.threadStateCount() * sizeof(natural_t), 0);
   target_.getThreadState(thread, ts.data());
@@ -319,6 +325,8 @@ kern_return_t Stepper::onException(thread_act_t thread, exception_type_t exc,
       if (tempValid_ && at == tempAddr_) { bps_.removeSoft(tempAddr_); tempValid_ = false; }
       else if (dyld_.isNotifierAddr(at) && !bps_.userAt(at))
         stopIsImageLoad_ = true; // dyld イメージ通知フック命中＝dlopen 等。上位が静かに追従して即 cont する
+      else if (threadNotifier_.isNotifierAddr(at) && !bps_.userAt(at))
+        stopIsThreadStart_ = true; // _pthread_start 命中＝新スレッド生成。上位が HW を貼り直して即 cont する
       else bps_.onHit(at); // ユーザブレイク命中（一時ブレイクは数えない）
     } else if (hwb && hwb->hw && !hwb->watch && hwb->enabled) {
       stopPc_ = pc;        // HW 実行ブレイク命中

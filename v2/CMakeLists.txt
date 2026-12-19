@@ -72,6 +72,7 @@ set(TA2CORE_SOURCES
   core/src/BranchResolver.cpp
   core/src/MemoryExaminer.cpp
   core/src/DyldNotifier.cpp
+  core/src/ThreadNotifier.cpp
   core/src/ExitMonitor.cpp
   core/src/SymbolWarmer.cpp
   core/src/Stepper.cpp

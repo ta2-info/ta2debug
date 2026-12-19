@@ -14,7 +14,8 @@ TargetSession::TargetSession(SessionSink& sink)
     images_(target_),
     symbols_(target_),
     dyld_(target_, bps_),
-    stepper_(target_, bps_, es_, dyld_, sink),
+    threadNotifier_(target_, bps_, images_, symbols_),
+    stepper_(target_, bps_, es_, dyld_, threadNotifier_, sink),
     scmon_(target_, stepper_, [this](uint64_t addr) { return symbolName(addr); }),
     warmer_(symbols_) {
   symbols_.setAnnotations(&annots_); // ユーザ注釈をシンボル解決に重ねる
@@ -109,6 +110,7 @@ void TargetSession::detach() {
   es_.uninstall();
   target_.detach();
   dyld_.reset(); // 次の起動/アタッチで通知フックを張り直す
+  threadNotifier_.reset(); // 新スレッド追従フックも同様に張り直す
 }
 
 const Image* TargetSession::defaultLibImage() {

@@ -35,6 +35,9 @@ struct RawStop {
   // dyld のイメージ通知フック命中（dlopen 等）の内部停止か。true なら上位は公開せず、
   // イメージ更新＋保留ブレイク装着をして即 cont する（ユーザには止まって見えない）。
   bool imageLoad = false;
+  // _pthread_start 通知フック命中（新スレッド生成）の内部停止か。true なら上位は公開せず、
+  // HW ブレイクを全スレッド（新スレッド含む）へ貼り直して即 cont する（ユーザには止まって見えない）。
+  bool threadStart = false;
   // 例外スレッドが resume 決定を待っていない停止か（Ctrl+C / dtrace stop() / エントリ不明の launch）。
   // 上位は気にしなくてよい（Stepper::cont 等が内部で経路を選ぶ）。診断用。
   bool manual = false;

@@ -23,6 +23,7 @@
 #include "core/Breakpoints.h"
 #include "core/DwarfLines.h"
 #include "core/DyldNotifier.h"
+#include "core/ThreadNotifier.h"
 #include "core/ExitMonitor.h"
 #include "core/Expression.h"
 #include "core/ImageList.h"
@@ -129,6 +130,7 @@ private:
   Symbols symbols_;
   Annotations annots_;   // ユーザ注釈（名前／メモ）。symbols_ に重ねる
   DyldNotifier dyld_;
+  ThreadNotifier threadNotifier_; // 新スレッド追従フック（_pthread_start）。images_/symbols_ を使うので後に置く
   Stepper stepper_;
   SyscallMonitor scmon_;
   SymbolWarmer warmer_;

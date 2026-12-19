@@ -7,6 +7,17 @@ StopProcessor::Outcome StopProcessor::process(const RawStop& raw) {
   Outcome out;
   if (!s_.isAttached() || !s_.stepper().stopped()) return out; // 古い通知（detach 済み等）
 
+  if (raw.threadStart && s_.stepper().stopIsThreadStart()) {
+    // 新スレッド生成の内部停止（_pthread_start フック命中）。画面には出さず、HW ブレイクを全スレッド
+    // （生成直後の新スレッドを含む）へ貼り直してから即 cont する。デバッグレジスタはスレッド単位なので、
+    // これで設定後に生まれたスレッドでも HW ブレイク/ウォッチが効く。見える停止は 0 回。
+    // 対象がまだ suspend 中のうちに貼り直す（走り出した後だと新スレッドが番地を通過して取りこぼす）。
+    s_.syncHwBreaks();
+    out.kind = Outcome::Internal;
+    out.threadStart = true; // イメージ変化は無い。Debugger は ImagesChanged を出さず cont するだけ
+    return out;
+  }
+
   if (raw.imageLoad && s_.stepper().stopIsImageLoad()) {
     // dlopen 等でイメージが増減した内部停止。画面には出さず（止まって見せず）、イメージ一覧を
     // 更新して、新しく載ったイメージの保留ブレイクを装着してから即 cont する。芋づる式の
@@ -36,6 +47,11 @@ StopProcessor::Outcome StopProcessor::process(const RawStop& raw) {
 
   out.kind = Outcome::Stopped;
   out.info = buildStopInfo(av);
+
+  // (A) 保険: 確定停止のたびに HW ブレイクを全スレッドへ貼り直す（_pthread_start を通らない GCD/
+  // ワークキュー等のスレッドも、次に停止したこの時点で武装される）。HW が無ければ何もしない。
+  // 停止中なので syncHwBreaks は suspend せず全スレッドへ書くだけ＝安い。
+  if (s_.breaks().hasAnyHw()) s_.syncHwBreaks();
 
   // 起動直後の確定停止（エントリ）で、保存ブレイクを一度だけ復元する（images が揃ったこの時点で）。
   if (restorePending_) {

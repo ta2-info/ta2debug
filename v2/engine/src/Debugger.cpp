@@ -173,15 +173,18 @@ void Debugger::handleRawStop(const RawStop& raw) {
   // 名前で予約したブレイク（未ロードのライブラリのシンボル／注釈名）も、イメージが増えたこの停止で張れたら張る。
   // StopProcessor は評価器を持たないのでここ（評価器を持つ Debugger）で行う。dlopen 内部停止でも張る
   // ＝そのコードを実行する前に装着されるので初回呼び出しも捕まえる。
-  int napplied = (o.kind == StopProcessor::Outcome::Internal || o.kind == StopProcessor::Outcome::Stopped)
-                     ? applyPendingNames() : 0;
+  // 新スレッド生成の内部停止（threadStart）はイメージ変化が無いので名前予約の再評価も不要。
+  bool resolveNames = (o.kind == StopProcessor::Outcome::Internal && !o.threadStart) ||
+                      o.kind == StopProcessor::Outcome::Stopped;
+  int napplied = resolveNames ? applyPendingNames() : 0;
   switch (o.kind) {
     case StopProcessor::Outcome::Dropped:
       break;
     case StopProcessor::Outcome::Internal:
-      // dlopen の透過処理。Stopped は出さない（UI からは Running のまま）。保留ブレイク（保存／名前予約）を
-      // 対象が suspend 中のうちに装着し終えてから cont する（StopProcessor はここでは cont しない）。
-      emit(ev::ImagesChanged{o.pendingApplied, true});
+      // 内部停止の透過処理。Stopped は出さない（UI からは Running のまま）。
+      //  - dlopen: 保留ブレイク（保存／名前予約）を対象が suspend 中のうちに装着し終えてから cont。
+      //  - threadStart: StopProcessor が既に HW を全スレッドへ貼り直し済み。イメージ変化は無い。
+      if (!o.threadStart) emit(ev::ImagesChanged{o.pendingApplied, true});
       if (o.breakpointsChanged || napplied > 0) emit(ev::BreakpointsChanged{});
       setState(RunState::Running);
       session_.stepper().cont();

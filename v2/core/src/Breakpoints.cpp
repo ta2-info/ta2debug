@@ -170,4 +170,9 @@ void Breakpoints::onHit(uint64_t addr) {
   for (auto& b : bps_) if (b.addr == addr) { b.hits++; return; }
 }
 
+bool Breakpoints::hasAnyHw() const {
+  for (const auto& b : bps_) if (b.hw && b.enabled) return true;
+  return false;
+}
+
 } // namespace ta2

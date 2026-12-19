@@ -30,6 +30,7 @@
 #include "core/Breakpoints.h"
 #include "core/DyldNotifier.h"
 #include "core/SessionSink.h"
+#include "core/ThreadNotifier.h"
 #include "platform/ExceptionServer.h"
 #include "platform/Target.h"
 
@@ -38,8 +39,9 @@ namespace ta2 {
 class Stepper {
 public:
   Stepper(Target& target, Breakpoints& bps, ExceptionServer& es, DyldNotifier& dyld,
-          SessionSink& sink)
-    : target_(target), bps_(bps), es_(es), dyld_(dyld), sink_(sink) {}
+          ThreadNotifier& threadNotifier, SessionSink& sink)
+    : target_(target), bps_(bps), es_(es), dyld_(dyld),
+      threadNotifier_(threadNotifier), sink_(sink) {}
 
   Stepper(const Stepper&) = delete;
   Stepper& operator=(const Stepper&) = delete;
@@ -90,6 +92,9 @@ public:
   // 直近の停止が dyld のイメージ通知（dlopen 等）由来か。true なら上位は画面に出さず
   // イメージ更新＋保留ブレイク装着をして即 cont する（ユーザには止まって見えない）。
   bool stopIsImageLoad() const { return stopIsImageLoad_; }
+  // 直近の停止が _pthread_start 通知（新スレッド生成）由来か。true なら上位は画面に出さず
+  // HW ブレイクを全スレッド（新スレッド含む）へ貼り直して即 cont する（ユーザには止まって見えない）。
+  bool stopIsThreadStart() const { return stopIsThreadStart_; }
   // 直近の停止が syscall 停止キャッチポイント由来か、そのとき発火した名前。
   bool stopIsSyscallCatch() const { return stopIsSyscallCatch_; }
   const std::string& syscallCaught() const { return scStopCaught_; }
@@ -125,6 +130,7 @@ private:
   Breakpoints& bps_;
   ExceptionServer& es_;
   DyldNotifier& dyld_;
+  ThreadNotifier& threadNotifier_;
   SessionSink& sink_;
 
   std::mutex m_;
@@ -154,6 +160,7 @@ private:
   int64_t stopCode1_ = 0;       // 例外 code[1]（BAD_ACCESS ならフォルトしたアドレス）
   bool stopIsSyscallCatch_ = false; // 直近の停止が syscall 停止キャッチポイント由来か
   bool stopIsImageLoad_ = false;    // 直近の停止が dyld イメージ通知由来か（dlopen 等の内部停止）
+  bool stopIsThreadStart_ = false;  // 直近の停止が _pthread_start 通知由来か（新スレッド生成の内部停止）
   std::string scStopCaught_;        // そのとき発火した syscall/トラップ名
 };
 

@@ -42,6 +42,7 @@ public:
     bool imagesChanged = false;      // イメージ一覧を読み直した
     int pendingApplied = 0;          // 今回装着できた保留ブレイク数
     bool breakpointsChanged = false; // 復元・装着でブレイク一覧が変わった
+    bool threadStart = false;        // 新スレッド生成の内部停止（kind==Internal。イメージ変化は無い）
     StopInfo info;
   };
   Outcome process(const RawStop& raw);
