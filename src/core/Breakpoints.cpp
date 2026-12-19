@@ -105,6 +105,11 @@ int Breakpoints::allocHwSlot(bool forWatch) const {
   return -1;
 }
 
+bool Breakpoints::hasAnyHw() const {
+  for (const auto& b : bps_) if (b.hw && b.enabled) return true;
+  return false;
+}
+
 // ---- ユーザ層 ----
 
 const Breakpoint* Breakpoints::add(uint64_t addr, bool oneshot) {

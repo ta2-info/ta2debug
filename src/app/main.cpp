@@ -3610,6 +3610,14 @@ void onKey(int c) {
 // auto 継続中なら自動で踏み続け、停止が確定したら状態とメッセージ（クラッシュ理由 / syscall 注記）を整える。
 // 返り値: true=停止確定（呼び出し側が描画／出力する）, false=auto で自動継続した（まだ Running、次の停止を待つ）。
 bool onStoppedEvent() {
+  // 新スレッド生成の内部停止（_pthread_start フック命中）。画面には出さず、HW ブレイクを全スレッド
+  // （生成直後の新スレッドを含む）へ貼り直してから即 cont する。デバッグレジスタはスレッド単位なので、
+  // これで設定後に生まれたスレッドでも HW ブレイク/ウォッチが効く。見える停止は 0 回。
+  if (g_session.stopIsThreadStart()) {
+    g_session.syncHwBreaks(); // 全スレッドのデバッグレジスタへ現在の HW 集合を反映（新スレッド含む）
+    g_session.cont();
+    return false; // ユーザ停止ではない（呼び出し側は描画せず次の停止を待つ）
+  }
   g_session.refreshImages();
   g_session.refreshAnnotations(); // ユーザ注釈を（外部編集を含め）読み直し、停止表示・BT に反映（条件2）
   g_session.refineSyscallStopThread(); // syscall 停止キャッチポイントなら発火スレッドを確定（複数スレッド対応）
@@ -3641,6 +3649,10 @@ bool onStoppedEvent() {
     }
   }
   g_state = UiState::Stopped;
+  // (A) 保険: 確定停止のたびに HW ブレイクを全スレッドへ貼り直す（_pthread_start を通らない GCD/
+  // ワークキュー等のスレッドも、次に停止したこの時点で武装される）。HW が無ければ何もしない。
+  // syncHwBreaks は停止中なら suspend せず全スレッドへ書くだけなので安い。
+  if (g_session.breaks().hasAnyHw()) g_session.syncHwBreaks();
   if (g_session.stopException() != 0) // クラッシュ停止
     g_message = "⚠ " + g_session.stopReason() + "  — c で対象を通常終了（シグナルを本来のハンドラへ通す）";
   else {

@@ -139,6 +139,39 @@ void Session::ensureDyldNotifier() {
   dyldNotifyAddr_ = addr;
 }
 
+// _pthread_start の実行時アドレスを解決する。新規 pthread は必ずこの関数を（新スレッド上で）
+// 通ってからユーザの start_routine を呼ぶ。libsystem_pthread を直接狙い、見つからなければ全走査。
+uint64_t Session::resolvePthreadStart() {
+  auto tryImg = [&](const Image& im) -> uint64_t {
+    auto hits = symbols_.byName(im, "_pthread_start");
+    return hits.empty() ? 0 : hits[0]->addr;
+  };
+  if (const Image* im = images_.byName("libsystem_pthread")) {
+    if (uint64_t a = tryImg(*im)) return a;
+  }
+  for (const auto& im : images_.images()) if (uint64_t a = tryImg(im)) return a;
+  return 0;
+}
+
+// HW ブレイク/ウォッチがあるときだけ、新スレッド入口 _pthread_start に内部ソフトブレイクを置く。
+// デバッグレジスタはスレッド単位なので、設定後に生成された新スレッドには自動では乗らない。この
+// フックに来た時点で新スレッドはもう task_threads に現れているので、上位が HW を貼り直して即 cont できる。
+void Session::ensureThreadNotifier() {
+  if (!target_.isAttached()) return;
+  if (!bps_.hasAnyHw()) { removeThreadNotifier(); return; } // HW が無ければ不要（ソフトはプロセス共通）
+  if (threadNotifyAddr_ && bps_.has(threadNotifyAddr_)) return; // 設置済み
+  uint64_t addr = resolvePthreadStart();
+  if (!addr) return;                 // シンボル未解決（イメージ未整備など）。次の停止で再試行される
+  if (!bps_.addSoft(addr)) return;   // INT3/BRK を置く（物理層。ユーザ一覧には入れない）
+  threadNotifyAddr_ = addr;
+}
+
+void Session::removeThreadNotifier() {
+  if (!threadNotifyAddr_) return;
+  if (!bps_.userAt(threadNotifyAddr_)) bps_.removeSoft(threadNotifyAddr_); // ユーザ bp が同所に無ければ外す
+  threadNotifyAddr_ = 0;
+}
+
 void Session::startExitMonitor() {
   monitorKq_ = kqueue();
   if (monitorKq_ < 0) return;
@@ -1750,6 +1783,7 @@ void Session::detach() {
   es_.uninstall();
   target_.detach();
   dyldNotifyAddr_ = 0; stopIsImageLoad_ = false; // 次の起動/アタッチで通知フックを張り直す
+  threadNotifyAddr_ = 0; stopIsThreadStart_ = false; // 新スレッド追従フックも同様にリセット
 }
 
 void Session::decide(Resume r) {
@@ -1773,6 +1807,9 @@ void Session::syncHwBreaks() {
   bool needSuspend = !stopped_.load(); // 停止中はタスク凍結済み。実行中なら一瞬止める。
   if (needSuspend) target_.suspend();
   writeHwToThreads();
+  // HW ブレイクの有無に合わせて、新スレッド追従フック（_pthread_start）を張る/外す。
+  // これで HW ブレイク設定直後に生成される新スレッドも、生成時に自動で武装される。
+  ensureThreadNotifier();
   if (needSuspend) target_.resume();
 }
 
@@ -1897,6 +1934,7 @@ kern_return_t Session::onException(thread_act_t thread, exception_type_t exc,
   target_.suspend(); // 判断・停止中はタスク全体を凍結
   stopIsSyscallCatch_ = false; // 例外由来の停止（syscall キャッチではない）
   stopIsImageLoad_ = false;    // 既定。dyld 通知フック命中時のみ下で true
+  stopIsThreadStart_ = false;  // 既定。_pthread_start 通知フック命中時のみ下で true
 
   std::vector<uint8_t> ts(a.threadStateCount() * sizeof(natural_t), 0);
   target_.getThreadState(thread, ts.data());
@@ -1975,6 +2013,8 @@ kern_return_t Session::onException(thread_act_t thread, exception_type_t exc,
         // step-over の戻り先ソフト一時ブレイク着地（ユーザには数えない）。実体は後段の clearTemps で外す。
       } else if (dyldNotifyAddr_ && at == dyldNotifyAddr_ && !bps_.userAt(at))
         stopIsImageLoad_ = true; // dyld イメージ通知フック命中＝dlopen 等。メインが静かに追従して即 cont する
+      else if (threadNotifyAddr_ && at == threadNotifyAddr_ && !bps_.userAt(at))
+        stopIsThreadStart_ = true; // _pthread_start 命中＝新スレッド生成。メインが HW を貼り直して即 cont する
       else bps_.onHit(at); // ユーザブレイク命中（一時ブレイクは数えない）
     } else if (hwb && hwb->hw && !hwb->watch && hwb->enabled) {
       stopPc_ = pc;        // HW 実行ブレイク命中
@@ -1995,8 +2035,9 @@ kern_return_t Session::onException(thread_act_t thread, exception_type_t exc,
   }
 
   // どの停止でも一時ブレイク（step-over の戻り先など）を後始末する（孤児化防止）。
-  // ただし dyld イメージ通知の内部停止は「静かに即 cont」なので、進行中の step-over を壊さないよう残す。
-  if (!stopIsImageLoad_) clearTemps();
+  // ただし dyld イメージ通知／_pthread_start 通知の内部停止は「静かに即 cont」なので、
+  // 進行中の step-over を壊さないよう残す。
+  if (!stopIsImageLoad_ && !stopIsThreadStart_) clearTemps();
 
   // ユーザに見せる停止
   target_.getThreadState(thread, stopState_.data()); // PC 補正後の状態
