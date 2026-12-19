@@ -207,6 +207,8 @@ public:
     }
   }
 
+  uint64_t objcIsaMask() const override { return 0x00007ffffffffff8ULL; }
+
   std::vector<RegValue> registers(const void* ts) const override {
     auto* s = const_cast<x86_thread_state64_t*>(cst(ts));
     std::vector<RegValue> out;

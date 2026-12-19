@@ -113,6 +113,11 @@ public:
   // x86:rdi,rsi,rdx,rcx,r8,r9 / arm64:x0..x7）。index 範囲外は 0。
   virtual uint64_t callArgReg(const void* threadState, int index) const = 0;
 
+  // Objective-C の non-pointer isa から Class ポインタを取り出すマスク（objc_msgSend 注釈用）。
+  // x86_64: 0x00007ffffffffff8 / arm64: 0x0000000ffffffff8（通常の arm64。arm64e は PAC で異なるが、
+  // 外れても Class シンボルに一致しなければ素の値表示に落ちるだけ）。
+  virtual uint64_t objcIsaMask() const = 0;
+
   // --- レジスタ一覧（表示）と名前引き（式・setreg） ---
   virtual std::vector<RegValue> registers(const void* threadState) const = 0;
   virtual bool readRegisterByName(const void* threadState, const std::string& name, uint64_t& out) const = 0;

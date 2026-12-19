@@ -122,6 +122,7 @@ public:
   uint64_t callArgReg(const void* ts, int i) const override {
     return (i >= 0 && i <= 7) ? cst(ts)->__x[i] : 0; // AAPCS64: x0..x7
   }
+  uint64_t objcIsaMask() const override { return 0x0000000ffffffff8ULL; }
 
   std::vector<RegValue> registers(const void* ts) const override {
     auto* s = const_cast<arm_thread_state64_t*>(cst(ts));

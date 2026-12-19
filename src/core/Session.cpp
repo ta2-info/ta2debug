@@ -1701,6 +1701,75 @@ std::string Session::describeCallArgs(uint64_t target) {
   if (plus != std::string::npos) sym = sym.substr(0, plus);
   while (!sym.empty() && sym[0] == '_') sym.erase(sym.begin()); // 先頭アンダースコアを剥がす
 
+  // --- Objective-C: objc_msgSend 系は 第1引数=レシーバ, 第2引数=セレクタ(SEL=メソッド名の C 文字列) ---
+  // レシーバがクラスなら +[Class method]（クラスメソッド）、インスタンスなら isa を辿って
+  // -[Class method]（インスタンスメソッド）として整形する。クラス名はシンボル(_OBJC_CLASS_$_…)で引く。
+  {
+    bool isSuper = (sym == "objc_msgSendSuper" || sym == "objc_msgSendSuper2" ||
+                    sym.rfind("objc_msgSendSuper2$", 0) == 0 || sym.rfind("objc_msgSendSuper$", 0) == 0);
+    // arm64 の既定はセレクタスタブ ABI（_objc_msgSend$poke のように名前にセレクタが埋まる。x1 には載らない）。
+    bool isSelStub = sym.rfind("objc_msgSend$", 0) == 0;
+    bool isSend  = isSuper || isSelStub || sym == "objc_msgSend" ||
+                   sym == "objc_msgSend_stret" || sym == "objc_msgSend_fpret";
+    if (isSend) {
+      // セレクタスタブ名からセレクタを取り出す（埋まっていればそれを優先。'$' の後ろ）。
+      std::string stubSel;
+      { size_t d = sym.find('$'); if (d != std::string::npos) stubSel = sym.substr(d + 1); }
+      std::string dispName = stubSel.empty() ? sym : sym.substr(0, sym.find('$')); // 表示は objc_msgSend[Super] に揃える
+      auto readPtr = [&](uint64_t at, uint64_t& out) -> bool {
+        out = 0; size_t n = 0; target_.readMemory(at, &out, 8, &n); return n >= 8;
+      };
+      // クラス名を _OBJC_CLASS_$_<名前> シンボルから引く（そのアドレスがクラスオブジェクトのとき）。
+      auto classNameAt = [&](uint64_t addr) -> std::string {
+        if (!addr) return std::string();
+        std::string s = symbolName(addr);
+        if (s.rfind("OBJC_CLASS_$_", 0) != 0) return std::string();
+        s = s.substr(13);                         // "OBJC_CLASS_$_" を剥がす
+        size_t p2 = s.find('+'); if (p2 != std::string::npos) s = s.substr(0, p2);
+        return s;
+      };
+
+      // セレクタ: スタブ名に埋まっていればそれを使う。無ければ SEL(第2引数=メソッド名の C 文字列)を読む。
+      std::string method = stubSel;
+      if (method.empty()) {
+        uint64_t selp = a.callArgReg(stopState_.data(), 1);
+        if (selp) {
+          char sb[128] = {}; size_t n = 0;
+          target_.readMemory(selp, sb, sizeof(sb) - 1, &n);
+          for (size_t i = 0; i < sizeof(sb) - 1 && sb[i]; i++) {
+            unsigned char c = (unsigned char)sb[i];
+            if (!isprint(c)) { method.clear(); break; }   // 文字列でない → SEL でないと判断
+            method += (char)c;
+            if (method.size() > 80) break;
+          }
+        }
+      }
+
+      // レシーバ → クラス名と呼び出し種別（+:クラスメソッド / -:インスタンスメソッド）。
+      uint64_t recv = a.callArgReg(stopState_.data(), 0);
+      std::string cls; char kind = ' ';
+      if (isSuper) {
+        // arg0 = struct objc_super { id receiver; Class super_class; } → 送り先は super_class。
+        uint64_t sup = 0;
+        if (recv && readPtr(recv + 8, sup)) { cls = classNameAt(sup); kind = '-'; }
+      } else {
+        cls = classNameAt(recv);                   // recv 自体がクラス＝クラスメソッド
+        if (!cls.empty()) kind = '+';
+        else {                                     // recv->isa を辿る＝インスタンスメソッド
+          uint64_t isa = 0;
+          if (recv && readPtr(recv, isa)) { cls = classNameAt(isa & a.objcIsaMask()); if (!cls.empty()) kind = '-'; }
+        }
+      }
+
+      if (method.empty() && cls.empty()) return std::string(); // 何も分からない → 注釈しない
+      char rb[24]; snprintf(rb, sizeof(rb), "0x%llx", (unsigned long long)recv);
+      std::string out = dispName + "  ";
+      if (kind != ' ') out += kind;
+      out += "[" + (cls.empty() ? std::string(rb) : cls) + " " + (method.empty() ? std::string("?") : method) + "]";
+      return out;
+    }
+  }
+
   const StrApi* api = nullptr;
   for (const auto& s : kStrApis) if (sym == s.name) { api = &s; break; }
   if (!api) return std::string();
