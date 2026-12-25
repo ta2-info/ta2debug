@@ -192,6 +192,10 @@ TA2_MSG(FileDumped,               "file.dumped",                   "{addr} か�
 TA2_MSG(ErrFileEmpty,             "err.file.empty",                "ファイルが空か読めない")
 TA2_MSG(FileLoaded,               "file.loaded",                   "{path} の {n} バイトを {addr} へ書き込み")
 TA2_MSG(ErrMemLoadFailed,         "err.mem.load_failed",           "メモリへ書き込めない")
+TA2_MSG(NzFound,                  "nz.found",                      "0 以外を発見: {addr} (開始+{off}) = {val}  ／ 非0 {count} / 走査 {scanned} バイト")
+TA2_MSG(NzAllZero,                "nz.all_zero",                   "範囲 [{start}, {end}) の {scanned} バイトは全て 0")
+TA2_MSG(ErrNzRange,               "err.nz.range",                  "終了アドレスは開始アドレスより後にしてください")
+TA2_MSG(ErrNzSize,                "err.nz.size",                   "範囲サイズは 1〜256MB にしてください")
 
 // --- シンボル / 既定ライブラリ / 注釈 ---
 TA2_MSG(SymNoImage,               "sym.no_image",                  "(どのイメージにも入っていない)")
@@ -241,6 +245,7 @@ TA2_MSG(UsageP,                   "usage.p",                       "使い方: p
 TA2_MSG(UsageSetmem,              "usage.setmem",                  "使い方: setmem[1/2/4/8] <式>,<値>  /  setmem <式>,<HEX列>")
 TA2_MSG(UsageMemset,              "usage.memset",                  "使い方: memset <式>,<値>,<サイズ>")
 TA2_MSG(UsageFileIo,              "usage.file_io",                 "使い方: {cmd} <式>,<サイズ>,<パス>")
+TA2_MSG(UsageNz,                  "usage.nz",                      "使い方: nz <開始>,<終了>  または  nz <開始>,+<サイズ>（0 以外のバイトを探す）")
 TA2_MSG(UsageDisBatch,            "usage.dis_batch",               "使い方: dis <式> [個数]")
 
 // --- help.group.* / help.cmd.*（CommandSpec::help。コマンド表から生成するヘルプの 1 行説明） ---
@@ -286,6 +291,7 @@ TA2_MSG(HelpWhere,                "help.cmd.where",                "バックト
 TA2_MSG(HelpSetmem,               "help.cmd.setmem",               "バイト列（HEX）を書込（例 $rsp,9090CC）")
 TA2_MSG(HelpSetmemN,              "help.cmd.setmem_n",             "N バイトの値を書込")
 TA2_MSG(HelpMemset,               "help.cmd.memset",               "1 バイト値で埋める")
+TA2_MSG(HelpNz,                   "help.cmd.nz",                   "範囲に 0 以外のバイトがあるか探す（<開始>,<終了> または <開始>,+<サイズ>）")
 TA2_MSG(HelpWf,                   "help.cmd.wf",                   "メモリをファイルへ書出")
 TA2_MSG(HelpRf,                   "help.cmd.rf",                   "ファイルをメモリへ")
 TA2_MSG(HelpAnn,                  "help.cmd.ann",                  "そのアドレスに名前を付ける（以降 :b <名前> / 式で引ける・表示にも出る）")

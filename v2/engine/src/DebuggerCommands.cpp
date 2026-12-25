@@ -412,6 +412,35 @@ void Debugger::exec(RequestId id, cmd::LoadFromFile& c) {
   });
 }
 
+void Debugger::exec(RequestId id, cmd::ScanNonZero& c) {
+  if (!session_.isAttached()) { finishErr(id, Msg::of(MsgId::ErrNeedAttach)); return; }
+  // 第2引数（サイズ or 終了アドレス）は先にその場で解釈し、開始アドレス式だけ非同期評価する。
+  uint64_t v = 0; Msg eerr;
+  if (!evalSync(c.second, v, eerr)) { finishErr(id, exprError(eerr)); return; }
+  bool sizeMode = c.sizeMode;
+  evalThen(id, c.at, [this, id, sizeMode, v](bool ok, uint64_t start, const Msg& e2) {
+    if (!ok) { finishErr(id, exprError(e2)); return; }
+    uint64_t size;
+    if (sizeMode) size = v;
+    else { if (v <= start) { finishErr(id, Msg::of(MsgId::ErrNzRange)); return; } size = v - start; }
+    if (size == 0 || size > (1u << 28)) { finishErr(id, Msg::of(MsgId::ErrNzSize)); return; }
+    TargetSession::NonZeroResult s = session_.scanNonZero(start, size);
+    if (!s.any && s.truncated && s.scanned == 0) { finishErr(id, Msg::of(MsgId::ErrMemReadFailed)); return; }
+    CommandResult r; r.ok = true;
+    if (s.any) {
+      r.value = s.firstAddr;
+      char vb[8]; snprintf(vb, sizeof(vb), "0x%02x", (unsigned)s.firstVal);
+      r.message = Msg::of(MsgId::NzFound).hex("addr", s.firstAddr).hex("off", s.firstAddr - start)
+                     .str("val", vb).num("count", (int64_t)s.count).num("scanned", (int64_t)s.scanned);
+    } else {
+      r.value = 0;
+      r.message = Msg::of(MsgId::NzAllZero).hex("start", start).hex("end", start + size)
+                     .num("scanned", (int64_t)s.scanned);
+    }
+    finish(id, std::move(r));
+  });
+}
+
 // ---- 注釈 / 既定ライブラリ ----
 
 void Debugger::exec(RequestId id, cmd::SetAnnotation& c) {

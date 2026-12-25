@@ -168,6 +168,10 @@ file.dumped                    = dumped {n} bytes from {addr} -> {path}
 err.file.empty                 = file is empty or unreadable
 file.loaded                    = wrote {n} bytes of {path} to {addr}
 err.mem.load_failed            = cannot write to memory
+nz.found                       = non-zero found: {addr} (start+{off}) = {val}  / nonzero {count} / scanned {scanned} bytes
+nz.all_zero                    = range [{start}, {end}) is all zero ({scanned} bytes)
+err.nz.range                   = end address must be greater than the start address
+err.nz.size                    = range size must be 1..256MB
 
 # ---- sym / lib ----
 sym.no_image                   = (not in any image)
@@ -218,6 +222,7 @@ usage.p                        = usage: p <expr> (p/x hex, p/d decimal)
 usage.setmem                   = usage: setmem[1/2/4/8] <expr>,<value>  /  setmem <expr>,<HEX>
 usage.memset                   = usage: memset <expr>,<value>,<size>
 usage.file_io                  = usage: {cmd} <expr>,<size>,<path>
+usage.nz                       = usage: nz <start>,<end>  or  nz <start>,+<size>  (find any non-zero byte)
 usage.dis_batch                = usage: dis <expr> [count]
 
 # ---- help.group.* ----
@@ -263,6 +268,7 @@ help.cmd.where                 = backtrace
 help.cmd.setmem                = write bytes (HEX) (e.g. $rsp,9090CC)
 help.cmd.setmem_n              = write an N-byte value
 help.cmd.memset                = fill with a 1-byte value
+help.cmd.nz                    = find any non-zero byte in a range (<start>,<end> or <start>,+<size>)
 help.cmd.wf                    = dump memory to a file
 help.cmd.rf                    = load a file into memory
 help.cmd.ann                   = name an address (then usable via :b <name> / in expressions; also shown in output)

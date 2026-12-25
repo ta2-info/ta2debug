@@ -1,5 +1,6 @@
 #include "core/TargetSession.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -320,6 +321,24 @@ std::string TargetSession::callAnnotationAtStop() {
   else if (in[0].indirect) { if (!resolveIndirectTarget(target_, in[0], stepper_.stopState().data(), tgt)) return std::string(); }
   else return std::string();
   return describeCallArgs(tgt);
+}
+
+TargetSession::NonZeroResult TargetSession::scanNonZero(uint64_t start, uint64_t size) {
+  NonZeroResult r;
+  std::vector<uint8_t> buf(64 * 1024);
+  uint64_t off = 0;
+  while (off < size) {
+    size_t chunk = (size_t)std::min<uint64_t>(buf.size(), size - off);
+    size_t got = 0;
+    target_.readMemory(start + off, buf.data(), chunk, &got);
+    for (size_t i = 0; i < got; i++) {
+      r.scanned++;
+      if (buf[i]) { r.count++; if (!r.any) { r.any = true; r.firstAddr = start + off + i; r.firstVal = buf[i]; } }
+    }
+    if (got < chunk) { r.truncated = true; break; } // 読めない領域に到達
+    off += chunk;
+  }
+  return r;
 }
 
 bool TargetSession::evalReadRegister(const std::string& loweredName, uint64_t& out) {

@@ -106,6 +106,17 @@ public:
   // 適用した注釈を返す。call でない・解決不能・該当関数でなければ空文字。停止中のみ有効。
   std::string callAnnotationAtStop();
 
+  // [start, start+size) を 64KB ずつ読んで 0 以外のバイトを探した結果。
+  struct NonZeroResult {
+    bool any = false;         // 0 以外が見つかったか
+    uint64_t firstAddr = 0;   // 最初の非 0 バイトのアドレス
+    uint8_t firstVal = 0;     // その値
+    uint64_t count = 0;       // 非 0 バイトの総数
+    uint64_t scanned = 0;     // 実際に読めたバイト数
+    bool truncated = false;   // 読めない領域で途中打ち切りしたか
+  };
+  NonZeroResult scanNonZero(uint64_t start, uint64_t size);
+
   // 実行時アドレスのソース位置（dSYM / debug map の DWARF 行情報）。見つかれば true
   // （out.text にソース行も）。
   bool sourceLineFor(uint64_t addr, SourceLoc& out);

@@ -365,6 +365,17 @@ ParseResult hMemset(Ctx c) {
   return posted(c, f);
 }
 
+ParseResult hNonZero(Ctx c) {
+  auto parts = splitComma(c.arg, 2);
+  if (parts.size() < 2) return usage(c);
+  cmd::ScanNonZero z;
+  z.at = AddrSpec(trimStr(parts[0]));
+  std::string second = trimStr(parts[1]);
+  if (!second.empty() && second[0] == '+') { z.sizeMode = true; second = trimStr(second.substr(1)); } // +始まり=サイズ
+  z.second = AddrSpec(second);
+  return posted(c, z);
+}
+
 ParseResult hFileIo(Ctx c) {
   auto parts = splitComma(c.arg, 3); // addr, size, path（path は残り全部）
   if (parts.size() < 3) return errorResult(Msg::of(MsgId::UsageFileIo).str("cmd", c.cmd));
@@ -494,6 +505,7 @@ std::vector<CommandSpec> buildTable() {
     {"dr",      {},          {"dr"},                G::Inspect, "",                     N, MsgId::HelpDr, S | U, hDr},
     {"p",       {},          {"p"},                 G::Inspect, "[/x|/d] <expr>",       MsgId::UsageP, MsgId::HelpP, A | T | X, hPrint},
     {"x",       {},          {"x"},                 G::Inspect, "[/<count><fmt><size>] [<expr> [bytes]]", MsgId::UsageX, MsgId::HelpX, A | T | X, hExamine},
+    {"nz",      {"nonzero"}, {"nz"},                G::Inspect, "<start>,<end> | <start>,+<size>", MsgId::UsageNz, MsgId::HelpNz, A | T | X, hNonZero},
     {"dis",     {"disas", "disassemble"}, {"dis"},  G::Inspect, "[<expr> [count]]",     MsgId::UsageDisBatch, MsgId::HelpDis, A | T, hDis},
     {"sym",     {},          {"sym"},               G::Inspect, "<expr>",               N, MsgId::HelpSym, A | T, hSym},
     {"img",     {"libs"},    {"img", "libs"},       G::Inspect, "",                     N, MsgId::HelpImg, A | U, hImages},

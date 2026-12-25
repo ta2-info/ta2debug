@@ -708,6 +708,8 @@ J toolsList() {
     schemaOf({{"addr","string","Start address expression (e.g. 'main', '0x1000', '$pc'). Omit = PC.",false},{"count","integer","Instruction count (default 16).",false}}));
   addTool(tools, "read_memory", "Read length bytes at an address expression; returns hex.",
     schemaOf({{"addr","string","Address expression.",true},{"length","integer","Byte count (default 64).",false}}));
+  addTool(tools, "scan_nonzero", "Scan a memory range for any non-zero byte. Give 'start' plus either 'end' (end address, exclusive) or 'size' (byte count). 'value' in the result is the first non-zero byte's address (0x0 if the range is all zero); 'message' states the finding.",
+    schemaOf({{"start","string","Start address expression.",true},{"end","string","End address expression (exclusive). Give this OR size.",false},{"size","string","Byte count expression. Give this OR end.",false}}));
   addTool(tools, "symbol", "Resolve an address expression to image/symbol/offset (+source if available).",
     schemaOf({{"addr","string","Address expression.",true}}));
   addTool(tools, "eval", "Evaluate an expression to a 64-bit value (hex + decimal).",
@@ -902,6 +904,16 @@ bool handleToolCall(McpEngine& eng, const J& params, J& out) {
     if (!eng.evalExpr(aStr(args, "addr"), addr, err)) { out = toolErr(err); return true; }
     long long len = aInt(args, "length", 64); if (len <= 0) len = 64;
     out = toolJson(jMemory(eng.dbg().readMemory(addr, (size_t)len))); return true;
+  }
+  if (name == "scan_nonzero") {
+    std::string start = aStr(args, "start"), end = aStr(args, "end"), size = aStr(args, "size");
+    if (start.empty()) { out = toolErr("scan_nonzero requires 'start'"); return true; }
+    std::string cmd;
+    if (!size.empty())      cmd = "nz " + start + ",+" + size;   // 開始＋サイズ
+    else if (!end.empty())  cmd = "nz " + start + "," + end;     // 開始＋終了アドレス
+    else { out = toolErr("scan_nonzero requires 'end' or 'size'"); return true; }
+    McpEngine::Exec e = eng.execCmd(cmd);
+    out = e.ok ? toolJson(okResult(eng, e)) : toolErr(e.error.empty() ? "scan failed" : e.error); return true;
   }
   if (name == "symbol") {
     std::string err; uint64_t addr = 0;
