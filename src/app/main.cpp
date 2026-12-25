@@ -2952,24 +2952,25 @@ void runCommand(const std::string& line) {
       }
     });
   } else if (cmd == "nz" || cmd == "nonzero") {
-    // 範囲の 0 以外データ領域を列挙。 nz <開始>,<終了>[,<区切り>]  /  nz <開始>,+<サイズ>[,<区切り>]
-    // 第2引数が '+' 始まりならサイズ、そうでなければ終了アドレス。区切り=0 が何バイト続いたら領域を切るか（既定 8）。
+    // 範囲の 0 以外データ領域を列挙。 nz <開始>,<終了>[,<表示バイト数>]  /  nz <開始>,+<サイズ>[,<表示バイト数>]
+    // 第2引数が '+' 始まりならサイズ、そうでなければ終了アドレス。第3引数=各領域で中身を何バイト見せるか
+    // （0 または省略で領域全体）。領域の区切り（0 が続いたら切る閾値）は 8 バイト固定。
     if (!g_session.isAttached()) { g_message = "先に attach してください"; return; }
     auto parts = splitComma(arg, 3);
-    if (parts.size() < 2) { g_message = "使い方: nz <開始>,<終了>[,<区切り>]  または  nz <開始>,+<サイズ>[,<区切り>]（0 以外のデータ領域を列挙。区切り既定 8）"; return; }
+    if (parts.size() < 2) { g_message = "使い方: nz <開始>,<終了>[,<表示バイト数>]  または  nz <開始>,+<サイズ>[,<表示バイト数>]（0 以外のデータ領域を列挙。表示バイト数 0=全部・既定）"; return; }
     std::string second = trimStr(parts[1]);
     bool sizeMode = !second.empty() && second[0] == '+';
     if (sizeMode) second = trimStr(second.substr(1));
-    Expression ex(g_session); ex.setRegState(viewRegSnapshot()); uint64_t v = 0, gap = 8; std::string eerr;
+    Expression ex(g_session); ex.setRegState(viewRegSnapshot()); uint64_t v = 0, showN = 0; std::string eerr;
     if (!ex.eval(second, v, eerr)) { g_message = std::string(sizeMode ? "サイズ式エラー: " : "終了アドレス式エラー: ") + eerr; return; }
-    if (parts.size() >= 3 && !trimStr(parts[2]).empty() && !ex.eval(trimStr(parts[2]), gap, eerr)) { g_message = "区切り式エラー: " + eerr; return; }
-    evalAsync(trimStr(parts[0]), [sizeMode, v, gap](bool ok, uint64_t start, const std::string& eerr) {
+    if (parts.size() >= 3 && !trimStr(parts[2]).empty() && !ex.eval(trimStr(parts[2]), showN, eerr)) { g_message = "表示バイト数の式エラー: " + eerr; return; }
+    evalAsync(trimStr(parts[0]), [sizeMode, v, showN](bool ok, uint64_t start, const std::string& eerr) {
       if (!ok) { g_message = "開始アドレス式エラー: " + eerr; return; }
       uint64_t size;
       if (sizeMode) size = v;
       else { if (v <= start) { g_message = "終了アドレスは開始アドレスより後にしてください"; return; } size = v - start; }
       if (size == 0 || size > (1u << 28)) { g_message = "範囲サイズは 1〜256MB にしてください"; return; }
-      NzScan r = scanNonZero(start, size, gap);
+      NzScan r = scanNonZero(start, size, 8); // 区切りは 8 バイト固定
       const char* tnote = r.truncated ? "（以降は読めず途中まで）" : "";
       if (r.regions.empty()) {
         char m[192];
@@ -2981,19 +2982,43 @@ void runCommand(const std::string& line) {
       }
       g_output.clear(); g_outputTop = 0;
       char th[256];
-      snprintf(th, sizeof(th), "0以外データ領域 %zu 個  [0x%llx, 0x%llx)  非0 %llu / 走査 %llu バイト  区切り%lluB%s",
+      snprintf(th, sizeof(th), "0以外データ領域 %zu 個  [0x%llx, 0x%llx)  非0 %llu / 走査 %llu バイト%s",
                r.regions.size(), (unsigned long long)start, (unsigned long long)(start + size),
-               (unsigned long long)r.nonZero, (unsigned long long)r.scanned, (unsigned long long)(gap < 1 ? 1 : gap), tnote);
+               (unsigned long long)r.nonZero, (unsigned long long)r.scanned, tnote);
       g_outputTitle = th;
+      uint64_t budget = 0x40000; // 表示バイト総量の安全上限（256KB）。超えたら以降は中身省略。
+      bool budgetHit = false;
+      std::vector<uint8_t> rbuf;
       for (const auto& reg : r.regions) {
-        std::string hex, asc;
-        for (int i = 0; i < reg.previewLen; i++) { char hb[4]; snprintf(hb, sizeof(hb), "%02x ", reg.preview[i]); hex += hb; unsigned char c = reg.preview[i]; asc += isprint(c) ? (char)c : '.'; }
-        char line[320];
-        snprintf(line, sizeof(line), "0x%012llx  +0x%-6llx (%lluB)  %-48s \"%s\"%s",
-                 (unsigned long long)reg.addr, (unsigned long long)reg.len, (unsigned long long)reg.len,
-                 hex.c_str(), asc.c_str(), reg.len > (uint64_t)reg.previewLen ? "…" : "");
-        g_output.push_back(line);
+        uint64_t show = (showN == 0) ? reg.len : std::min<uint64_t>(showN, reg.len); // 0=全部
+        if (show > budget) { show = budget; budgetHit = true; }
+        budget -= show;
+        bool more = show < reg.len; // 全部は見せ切れていない
+        char head[96];
+        snprintf(head, sizeof(head), "0x%012llx  +0x%llx (%lluB)",
+                 (unsigned long long)reg.addr, (unsigned long long)reg.len, (unsigned long long)reg.len);
+        if (show <= 16) { // 1 行に収める（先頭プレビュー）
+          int n = (int)std::min<uint64_t>(show, (uint64_t)reg.previewLen);
+          std::string hex, asc;
+          for (int i = 0; i < n; i++) { char hb[4]; snprintf(hb, sizeof(hb), "%02x ", reg.preview[i]); hex += hb; unsigned char c = reg.preview[i]; asc += isprint(c) ? (char)c : '.'; }
+          char line[320];
+          snprintf(line, sizeof(line), "%s  %-48s \"%s\"%s", head, hex.c_str(), asc.c_str(), more ? "…" : "");
+          g_output.push_back(line);
+        } else { // ヘッダ＋ヘクスダンプ（16バイト/行）
+          g_output.push_back(head);
+          rbuf.assign((size_t)show, 0); size_t got = 0;
+          g_session.target().readMemory(reg.addr, rbuf.data(), rbuf.size(), &got);
+          for (size_t o = 0; o < got; o += 16) {
+            std::string hex, asc;
+            for (size_t i = 0; i < 16 && o + i < got; i++) { char hb[4]; snprintf(hb, sizeof(hb), "%02x ", rbuf[o+i]); hex += hb; unsigned char c = rbuf[o+i]; asc += isprint(c) ? (char)c : '.'; }
+            char line[320];
+            snprintf(line, sizeof(line), "    +0x%-5llx %-48s \"%s\"", (unsigned long long)o, hex.c_str(), asc.c_str());
+            g_output.push_back(line);
+          }
+          if (more) g_output.push_back("    …（以降省略）");
+        }
       }
+      if (budgetHit) g_output.push_back("（表示バイト総量の上限 256KB に達したため一部省略。領域の一覧は完全です）");
       g_message.clear();
     });
   } else if (cmd == "intel" || cmd == "atandt" || cmd == "att") {
@@ -3092,8 +3117,8 @@ void runCommand(const std::string& line) {
       "  :x <式> [バイト数]         メモリ 16 進ダンプ（バイト数省略で画面いっぱい。ブレイク領域は元バイト表示）",
       "  :x/<個数><書式><サイズ> <式>  書式付き（書式 x d u o t c i s f a / サイズ b h w g。個数は書式内）",
       "  :x                         前回の続き（オーバレイ表示中は Enter でも）",
-      "  :nz <開始>,<終了>[,<区切り>]   範囲の 0 以外データ領域を列挙（0 が<区切り>バイト以上続いたら領域を切る。既定 8。先頭16Bプレビュー付き）",
-      "  :nz <開始>,+<サイズ>[,<区切り>] 同上（開始＋サイズ指定。第2引数が + 始まりならサイズ）。全て 0 なら一行で報告",
+      "  :nz <開始>,<終了>[,<表示B>]    範囲の 0 以外データ領域を列挙（0 が 8B 以上続いたら領域を切る）。第3引数=各領域で中身を何バイト見せるか（0 または省略で全部）",
+      "  :nz <開始>,+<サイズ>[,<表示B>]  同上（開始＋サイズ指定。第2引数が + 始まりならサイズ）。全て 0 なら一行で報告",
       "  :sym <式>                  アドレスのシンボルを表示",
       "  :img / :libs               読込イメージ（ライブラリ）一覧",
       "  :seg [名前]                セグメント一覧",
