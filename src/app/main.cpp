@@ -1886,28 +1886,42 @@ std::string trimStr(const std::string& s) {
   size_t b = s.find_last_not_of(" \t"); return s.substr(a, b - a + 1);
 }
 
-// [start, start+size) を 64KB ずつ読んで 0 以外のバイトを探す。最初に見つかった位置・値・非 0 個数・
-// 実際に読めたバイト数を返す。読めない領域に当たったらそこで打ち切る（truncated=true）。
-struct NzScan { bool any = false; uint64_t firstAddr = 0; uint8_t firstVal = 0;
-                uint64_t count = 0; uint64_t scanned = 0; bool truncated = false; };
-NzScan scanNonZero(uint64_t start, uint64_t size) {
+// [start, start+size) を 64KB ずつ読み、0 以外のバイトを「データ領域」に束ねて返す。
+// 非 0 の間に挟まる 0 が gap バイト未満なら同一領域として続け、0 が gap バイト以上続いたら
+// 領域を切る（0 に戻った扱い）。各領域は先頭 16 バイトのプレビューも持つ。読めない領域で打ち切り。
+struct NzRegion { uint64_t addr = 0; uint64_t len = 0; uint8_t preview[16] = {}; int previewLen = 0; };
+struct NzScan { std::vector<NzRegion> regions; uint64_t nonZero = 0; uint64_t scanned = 0; bool truncated = false; };
+NzScan scanNonZero(uint64_t start, uint64_t size, uint64_t gap) {
+  if (gap < 1) gap = 1;
   NzScan r;
   std::vector<uint8_t> buf(64 * 1024);
   uint64_t off = 0;
+  bool open = false; uint64_t regStart = 0, lastNZ = 0, zeroRun = 0;
+  NzRegion cur;
+  auto closeRegion = [&]() {
+    if (!open) return;
+    cur.addr = regStart; cur.len = (lastNZ + 1) - regStart;
+    cur.previewLen = (int)std::min<uint64_t>(cur.len, 16);
+    r.regions.push_back(cur); open = false;
+  };
   while (off < size) {
     size_t chunk = (size_t)std::min<uint64_t>(buf.size(), size - off);
     size_t got = 0;
     g_session.target().readMemory(start + off, buf.data(), chunk, &got);
     for (size_t i = 0; i < got; i++) {
-      r.scanned++;
-      if (buf[i]) {
-        r.count++;
-        if (!r.any) { r.any = true; r.firstAddr = start + off + i; r.firstVal = buf[i]; }
+      uint64_t p = start + off + i; uint8_t b = buf[i]; r.scanned++;
+      if (b) {
+        if (!open) { open = true; regStart = p; cur = NzRegion{}; }
+        lastNZ = p; zeroRun = 0; r.nonZero++;
+      } else if (open) {
+        if (++zeroRun >= gap) { closeRegion(); continue; }
       }
+      if (open) { uint64_t rel = p - regStart; if (rel < 16) cur.preview[rel] = b; } // 先頭16Bをプレビュー
     }
     if (got < chunk) { r.truncated = true; break; } // 読めない領域に到達
     off += chunk;
   }
+  closeRegion();
   return r;
 }
 // 有効な syscall / Mach トラップ名を列挙して出力ペインへ（:scwatch list / :scstop list の実体）。
@@ -2938,37 +2952,49 @@ void runCommand(const std::string& line) {
       }
     });
   } else if (cmd == "nz" || cmd == "nonzero") {
-    // 範囲に 0 以外のバイトがあるか探す。 nz <開始>,<終了>  /  nz <開始>,+<サイズ>
+    // 範囲の 0 以外データ領域を列挙。 nz <開始>,<終了>[,<区切り>]  /  nz <開始>,+<サイズ>[,<区切り>]
+    // 第2引数が '+' 始まりならサイズ、そうでなければ終了アドレス。区切り=0 が何バイト続いたら領域を切るか（既定 8）。
     if (!g_session.isAttached()) { g_message = "先に attach してください"; return; }
-    auto parts = splitComma(arg, 2);
-    if (parts.size() < 2) { g_message = "使い方: nz <開始>,<終了>  または  nz <開始>,+<サイズ>（0 以外のバイトを探す）"; return; }
+    auto parts = splitComma(arg, 3);
+    if (parts.size() < 2) { g_message = "使い方: nz <開始>,<終了>[,<区切り>]  または  nz <開始>,+<サイズ>[,<区切り>]（0 以外のデータ領域を列挙。区切り既定 8）"; return; }
     std::string second = trimStr(parts[1]);
-    bool sizeMode = !second.empty() && second[0] == '+'; // 先頭 '+' = サイズ指定、そうでなければ終了アドレス
+    bool sizeMode = !second.empty() && second[0] == '+';
     if (sizeMode) second = trimStr(second.substr(1));
-    Expression ex(g_session); ex.setRegState(viewRegSnapshot()); uint64_t v = 0; std::string eerr;
+    Expression ex(g_session); ex.setRegState(viewRegSnapshot()); uint64_t v = 0, gap = 8; std::string eerr;
     if (!ex.eval(second, v, eerr)) { g_message = std::string(sizeMode ? "サイズ式エラー: " : "終了アドレス式エラー: ") + eerr; return; }
-    evalAsync(trimStr(parts[0]), [sizeMode, v](bool ok, uint64_t start, const std::string& eerr) {
+    if (parts.size() >= 3 && !trimStr(parts[2]).empty() && !ex.eval(trimStr(parts[2]), gap, eerr)) { g_message = "区切り式エラー: " + eerr; return; }
+    evalAsync(trimStr(parts[0]), [sizeMode, v, gap](bool ok, uint64_t start, const std::string& eerr) {
       if (!ok) { g_message = "開始アドレス式エラー: " + eerr; return; }
       uint64_t size;
       if (sizeMode) size = v;
       else { if (v <= start) { g_message = "終了アドレスは開始アドレスより後にしてください"; return; } size = v - start; }
       if (size == 0 || size > (1u << 28)) { g_message = "範囲サイズは 1〜256MB にしてください"; return; }
-      NzScan r = scanNonZero(start, size);
-      char m[256];
-      if (r.any) {
-        snprintf(m, sizeof(m),
-                 "0 以外を発見: 0x%llx (開始+0x%llx) = 0x%02x  ／ 非0 %llu / 走査 %llu バイト%s",
-                 (unsigned long long)r.firstAddr, (unsigned long long)(r.firstAddr - start),
-                 (unsigned)r.firstVal, (unsigned long long)r.count, (unsigned long long)r.scanned,
-                 r.truncated ? "（以降は読めず途中まで）" : "");
-      } else if (r.truncated && r.scanned == 0) {
-        snprintf(m, sizeof(m), "0x%llx のメモリを読めません", (unsigned long long)start);
-      } else {
-        snprintf(m, sizeof(m), "範囲 [0x%llx, 0x%llx) の %llu バイトは全て 0%s",
-                 (unsigned long long)start, (unsigned long long)(start + size),
-                 (unsigned long long)r.scanned, r.truncated ? "（以降は読めず途中まで）" : "");
+      NzScan r = scanNonZero(start, size, gap);
+      const char* tnote = r.truncated ? "（以降は読めず途中まで）" : "";
+      if (r.regions.empty()) {
+        char m[192];
+        if (r.truncated && r.scanned == 0) snprintf(m, sizeof(m), "0x%llx のメモリを読めません", (unsigned long long)start);
+        else snprintf(m, sizeof(m), "範囲 [0x%llx, 0x%llx) の %llu バイトは全て 0%s",
+                      (unsigned long long)start, (unsigned long long)(start + size), (unsigned long long)r.scanned, tnote);
+        g_message = m; g_output.clear(); g_outputTitle.clear();
+        return;
       }
-      g_message = m;
+      g_output.clear(); g_outputTop = 0;
+      char th[256];
+      snprintf(th, sizeof(th), "0以外データ領域 %zu 個  [0x%llx, 0x%llx)  非0 %llu / 走査 %llu バイト  区切り%lluB%s",
+               r.regions.size(), (unsigned long long)start, (unsigned long long)(start + size),
+               (unsigned long long)r.nonZero, (unsigned long long)r.scanned, (unsigned long long)(gap < 1 ? 1 : gap), tnote);
+      g_outputTitle = th;
+      for (const auto& reg : r.regions) {
+        std::string hex, asc;
+        for (int i = 0; i < reg.previewLen; i++) { char hb[4]; snprintf(hb, sizeof(hb), "%02x ", reg.preview[i]); hex += hb; unsigned char c = reg.preview[i]; asc += isprint(c) ? (char)c : '.'; }
+        char line[320];
+        snprintf(line, sizeof(line), "0x%012llx  +0x%-6llx (%lluB)  %-48s \"%s\"%s",
+                 (unsigned long long)reg.addr, (unsigned long long)reg.len, (unsigned long long)reg.len,
+                 hex.c_str(), asc.c_str(), reg.len > (uint64_t)reg.previewLen ? "…" : "");
+        g_output.push_back(line);
+      }
+      g_message.clear();
     });
   } else if (cmd == "intel" || cmd == "atandt" || cmd == "att") {
     bool intel = (cmd == "intel");
@@ -3066,8 +3092,8 @@ void runCommand(const std::string& line) {
       "  :x <式> [バイト数]         メモリ 16 進ダンプ（バイト数省略で画面いっぱい。ブレイク領域は元バイト表示）",
       "  :x/<個数><書式><サイズ> <式>  書式付き（書式 x d u o t c i s f a / サイズ b h w g。個数は書式内）",
       "  :x                         前回の続き（オーバレイ表示中は Enter でも）",
-      "  :nz <開始>,<終了>          範囲 [開始,終了) に 0 以外のバイトがあるか探す（最初の位置・値・個数を表示）",
-      "  :nz <開始>,+<サイズ>       同上（開始＋サイズ指定。第2引数が + 始まりならサイズ）",
+      "  :nz <開始>,<終了>[,<区切り>]   範囲の 0 以外データ領域を列挙（0 が<区切り>バイト以上続いたら領域を切る。既定 8。先頭16Bプレビュー付き）",
+      "  :nz <開始>,+<サイズ>[,<区切り>] 同上（開始＋サイズ指定。第2引数が + 始まりならサイズ）。全て 0 なら一行で報告",
       "  :sym <式>                  アドレスのシンボルを表示",
       "  :img / :libs               読込イメージ（ライブラリ）一覧",
       "  :seg [名前]                セグメント一覧",
