@@ -1728,6 +1728,41 @@ std::string Session::describeCallArgs(uint64_t target) {
         size_t p2 = s.find('+'); if (p2 != std::string::npos) s = s.substr(0, p2);
         return s;
       };
+      // name→実行時アドレス（libobjc 優先で全イメージ走査）。デバッグ変数の読み取り用。
+      auto symAddr = [&](const char* nm) -> uint64_t {
+        if (const Image* o = images_.byName("libobjc")) { auto h = symbols_.byName(*o, nm); if (!h.empty()) return h[0]->addr; }
+        for (const auto& im : images_.images()) { auto h = symbols_.byName(im, nm); if (!h.empty()) return h[0]->addr; }
+        return 0;
+      };
+      auto readU = [&](uint64_t at, int sz) -> uint64_t {
+        if (!at) return 0; uint64_t v = 0; size_t n = 0; target_.readMemory(at, &v, sz, &n); return (n >= (size_t)sz) ? v : 0;
+      };
+      // tagged pointer のクラス名を解決。ランタイムの公開デバッグ変数（objc_debug_taggedpointer_*）を使う。
+      // isa/クラス解決では obfuscator は使わず「生ポインタ」から slot を取り出し classes[] を引く
+      // （objc_object::getIsa と同じ。obfuscator はペイロード符号化 API 用で、クラス引きには無関係）。
+      // classes[slot] が __NSUnrecognizedTaggedPointer 番人なら拡張タグ（ext_classes[ext_slot]）。
+      auto taggedClassName = [&](uint64_t recv) -> std::string {
+        uint64_t mask = readU(symAddr("objc_debug_taggedpointer_mask"), 8);
+        if (!mask || (recv & mask) != mask) return std::string(); // tagged でない
+        uint64_t slotShift = readU(symAddr("objc_debug_taggedpointer_slot_shift"), 4);
+        uint64_t slotMask = readU(symAddr("objc_debug_taggedpointer_slot_mask"), 8);
+        uint64_t classesA = symAddr("objc_debug_taggedpointer_classes");
+        if (!slotMask || !classesA) return std::string();
+        uint64_t slot = (recv >> slotShift) & slotMask;
+        std::string nm = classNameAt(readU(classesA + slot * 8, 8));
+        if (nm.empty() || nm == "__NSUnrecognizedTaggedPointer") { // 拡張タグへ
+          uint64_t extShift = readU(symAddr("objc_debug_taggedpointer_ext_slot_shift"), 4);
+          uint64_t extMask = readU(symAddr("objc_debug_taggedpointer_ext_slot_mask"), 8);
+          uint64_t extA = symAddr("objc_debug_taggedpointer_ext_classes");
+          if (extMask && extA) {
+            uint64_t es = (recv >> extShift) & extMask;
+            std::string en = classNameAt(readU(extA + es * 8, 8));
+            if (!en.empty() && en != "__NSUnrecognizedTaggedPointer") return en;
+          }
+          return std::string();
+        }
+        return nm;
+      };
 
       // セレクタ: スタブ名に埋まっていればそれを使う。無ければ SEL(第2引数=メソッド名の C 文字列)を読む。
       std::string method = stubSel;
@@ -1755,9 +1790,13 @@ std::string Session::describeCallArgs(uint64_t target) {
       } else {
         cls = classNameAt(recv);                   // recv 自体がクラス＝クラスメソッド
         if (!cls.empty()) kind = '+';
-        else {                                     // recv->isa を辿る＝インスタンスメソッド
-          uint64_t isa = 0;
-          if (recv && readPtr(recv, isa)) { cls = classNameAt(isa & a.objcIsaMask()); if (!cls.empty()) kind = '-'; }
+        else {                                     // インスタンスメソッド
+          std::string tc = taggedClassName(recv);  // まず tagged pointer として解決
+          if (!tc.empty()) { cls = tc; kind = '-'; }
+          else {                                   // 通常のオブジェクト: recv->isa を辿る
+            uint64_t isa = 0;
+            if (recv && readPtr(recv, isa)) { cls = classNameAt(isa & a.objcIsaMask()); if (!cls.empty()) kind = '-'; }
+          }
         }
       }
 
