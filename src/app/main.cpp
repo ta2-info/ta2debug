@@ -1885,6 +1885,31 @@ std::string trimStr(const std::string& s) {
   size_t a = s.find_first_not_of(" \t"); if (a == std::string::npos) return "";
   size_t b = s.find_last_not_of(" \t"); return s.substr(a, b - a + 1);
 }
+
+// [start, start+size) を 64KB ずつ読んで 0 以外のバイトを探す。最初に見つかった位置・値・非 0 個数・
+// 実際に読めたバイト数を返す。読めない領域に当たったらそこで打ち切る（truncated=true）。
+struct NzScan { bool any = false; uint64_t firstAddr = 0; uint8_t firstVal = 0;
+                uint64_t count = 0; uint64_t scanned = 0; bool truncated = false; };
+NzScan scanNonZero(uint64_t start, uint64_t size) {
+  NzScan r;
+  std::vector<uint8_t> buf(64 * 1024);
+  uint64_t off = 0;
+  while (off < size) {
+    size_t chunk = (size_t)std::min<uint64_t>(buf.size(), size - off);
+    size_t got = 0;
+    g_session.target().readMemory(start + off, buf.data(), chunk, &got);
+    for (size_t i = 0; i < got; i++) {
+      r.scanned++;
+      if (buf[i]) {
+        r.count++;
+        if (!r.any) { r.any = true; r.firstAddr = start + off + i; r.firstVal = buf[i]; }
+      }
+    }
+    if (got < chunk) { r.truncated = true; break; } // 読めない領域に到達
+    off += chunk;
+  }
+  return r;
+}
 // 有効な syscall / Mach トラップ名を列挙して出力ペインへ（:scwatch list / :scstop list の実体）。
 // filter の書式は scwatch/scstop の名前指定と同じ（""/"<語>"/"mach"/"mach:<語>"）で、ここでは
 // 部分一致検索として使える。別ドキュメントを見ずにツール内で有効名を確認するための機能。
@@ -2911,6 +2936,39 @@ void runCommand(const std::string& line) {
           char m[160]; snprintf(m, sizeof(m), "%s の %zu バイトを 0x%llx へ書き込み", path.c_str(), got, (unsigned long long)addr); g_message = m;
         } else g_message = "メモリへ書き込めない";
       }
+    });
+  } else if (cmd == "nz" || cmd == "nonzero") {
+    // 範囲に 0 以外のバイトがあるか探す。 nz <開始>,<終了>  /  nz <開始>,+<サイズ>
+    if (!g_session.isAttached()) { g_message = "先に attach してください"; return; }
+    auto parts = splitComma(arg, 2);
+    if (parts.size() < 2) { g_message = "使い方: nz <開始>,<終了>  または  nz <開始>,+<サイズ>（0 以外のバイトを探す）"; return; }
+    std::string second = trimStr(parts[1]);
+    bool sizeMode = !second.empty() && second[0] == '+'; // 先頭 '+' = サイズ指定、そうでなければ終了アドレス
+    if (sizeMode) second = trimStr(second.substr(1));
+    Expression ex(g_session); ex.setRegState(viewRegSnapshot()); uint64_t v = 0; std::string eerr;
+    if (!ex.eval(second, v, eerr)) { g_message = std::string(sizeMode ? "サイズ式エラー: " : "終了アドレス式エラー: ") + eerr; return; }
+    evalAsync(trimStr(parts[0]), [sizeMode, v](bool ok, uint64_t start, const std::string& eerr) {
+      if (!ok) { g_message = "開始アドレス式エラー: " + eerr; return; }
+      uint64_t size;
+      if (sizeMode) size = v;
+      else { if (v <= start) { g_message = "終了アドレスは開始アドレスより後にしてください"; return; } size = v - start; }
+      if (size == 0 || size > (1u << 28)) { g_message = "範囲サイズは 1〜256MB にしてください"; return; }
+      NzScan r = scanNonZero(start, size);
+      char m[256];
+      if (r.any) {
+        snprintf(m, sizeof(m),
+                 "0 以外を発見: 0x%llx (開始+0x%llx) = 0x%02x  ／ 非0 %llu / 走査 %llu バイト%s",
+                 (unsigned long long)r.firstAddr, (unsigned long long)(r.firstAddr - start),
+                 (unsigned)r.firstVal, (unsigned long long)r.count, (unsigned long long)r.scanned,
+                 r.truncated ? "（以降は読めず途中まで）" : "");
+      } else if (r.truncated && r.scanned == 0) {
+        snprintf(m, sizeof(m), "0x%llx のメモリを読めません", (unsigned long long)start);
+      } else {
+        snprintf(m, sizeof(m), "範囲 [0x%llx, 0x%llx) の %llu バイトは全て 0%s",
+                 (unsigned long long)start, (unsigned long long)(start + size),
+                 (unsigned long long)r.scanned, r.truncated ? "（以降は読めず途中まで）" : "");
+      }
+      g_message = m;
     });
   } else if (cmd == "intel" || cmd == "atandt" || cmd == "att") {
     bool intel = (cmd == "intel");
