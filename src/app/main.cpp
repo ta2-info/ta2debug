@@ -202,6 +202,23 @@ std::vector<VisInsn> g_visInsns;
 uint64_t g_visFirstAddr = 0, g_visLastAddr = 0;  // 可視命令の先頭/末尾アドレス（カーソルが枠外に出たら追従スクロール）
 int g_disasmColL = -1, g_disasmColR = -1;        // 逆アセンブル枠の桁範囲[左,右)（0 始まり）。マウス click の枠内判定に使う
 bool g_baseRelative = false;   // 逆アセンブルのアドレスを「イメージ先頭からの相対値」で表示（既定=実アドレス）
+// アンカー相対アドレス表示（:anchor）。設定中は絶対アドレスを「<式>±0xNN」で表示する（生アドレスは置換）。
+// 式は停止ごとに 1 回評価してキャッシュ（$rdi 等のレジスタは停止のたび追従）。空＝無効（従来の生アドレス）。
+std::string g_anchorExpr;      // アンカー式（表示名も兼ねる）。空=無効
+bool g_anchorValid = false;    // この停止でアンカーを評価できたか
+uint64_t g_anchorVal = 0;      // 評価値
+// 絶対アドレスの整形。アンカー無効なら従来どおり 0x… を digits 桁ゼロ詰め（digits=0 で詰めなし）。
+// アンカー有効なら「式+0xNN」/「式-0xNN」。生アドレス列はこれを通して差し替える。
+std::string fmtAddr(uint64_t addr, int digits = 0) {
+  char b[128];
+  if (g_anchorValid) {
+    if (addr >= g_anchorVal) snprintf(b, sizeof(b), "%s+0x%llx", g_anchorExpr.c_str(), (unsigned long long)(addr - g_anchorVal));
+    else                     snprintf(b, sizeof(b), "%s-0x%llx", g_anchorExpr.c_str(), (unsigned long long)(g_anchorVal - addr));
+  } else {
+    snprintf(b, sizeof(b), "0x%0*llx", digits, (unsigned long long)addr);
+  }
+  return b;
+}
 int g_threadSel = 0;           // スレッド一覧の選択位置
 thread_act_t g_viewThread = 0; // 表示中スレッド（0=停止スレッド）。他スレッドのレジスタ/逆アセンブルを見る用
 std::vector<uint8_t> g_viewBuf; // 非停止スレッド表示用の一時スレッド状態
@@ -263,6 +280,15 @@ std::vector<uint8_t> viewRegSnapshot() {
   const uint8_t* p = viewStateData();
   size_t n = g_session.arch().threadStateCount() * sizeof(natural_t);
   return std::vector<uint8_t>(p, p + n);
+}
+
+// アンカー式を（停止ごとに 1 回）評価して値をキャッシュする。停止時に呼ぶ。
+void refreshAnchor() {
+  g_anchorValid = false;
+  if (g_anchorExpr.empty() || !g_session.isAttached() || !g_session.stopped()) return;
+  Expression ex(g_session); ex.setRegState(viewRegSnapshot());
+  uint64_t v = 0; std::string e;
+  if (ex.eval(g_anchorExpr, v, e)) { g_anchorVal = v; g_anchorValid = true; }
 }
 
 // このアーキの命令が arm64（4 バイト固定長）かどうか。逆アセンブル用バッファの見積りや
@@ -380,11 +406,12 @@ void drawDisassembly(const PaneRect& p) {
     }
     char off[24] = "";
     if (fn) snprintf(off, sizeof(off), "+0x%llx", (unsigned long long)(insns[i].address - fn->addr));
-    // baseoff 時はイメージ先頭からの相対値で表示（既定は実アドレス）。
+    // アンカー設定時は「式±0xNN」、そうでなければ baseoff（イメージ先頭相対）/実アドレス。
     uint64_t dispAddr = (g_baseRelative && img) ? (insns[i].address - img->loadAddr) : insns[i].address;
+    std::string adisp = g_anchorValid ? fmtAddr(insns[i].address) : ("0x" + [&]{ char h[16]; snprintf(h, sizeof(h), "%010llx", (unsigned long long)dispAddr); return std::string(h); }());
     char line[256];
     // 先頭 2 桁はブレイク印の溝（SW: ●有効/○無効、HW: ◆有効/◇無効）。アドレスはその後ろから。
-    snprintf(line, sizeof(line), "  0x%010llx %-7s %-7s %s", (unsigned long long)dispAddr,
+    snprintf(line, sizeof(line), "  %s %-7s %-7s %s", adisp.c_str(),
              off, insns[i].mnemonic.c_str(), insns[i].opStr.c_str());
     std::string s(line);
     if (insns[i].hasCallTarget) { std::string t = g_session.symbolName(insns[i].callTarget); if (!t.empty()) s += "  ; " + t; }
@@ -529,9 +556,9 @@ std::vector<std::string> computeBacktrace(bool color, bool fast = false) {
   std::string pendingNote;
 
   for (int depth = 0; depth < 64; depth++) {
-    char head[32]; snprintf(head, sizeof(head), "0x%012llx ", (unsigned long long)regs.pc);
+    std::string head = fmtAddr(regs.pc, 12) + " "; // アンカー設定時は pc±0xNN、既定は 0x… 12桁
     std::string w = g_session.describe(regs.pc);
-    lines.push_back(std::string(head) + (w.empty() ? "" : (" " + w)) + pendingNote);
+    lines.push_back(head + (w.empty() ? "" : (" " + w)) + pendingNote);
     pendingNote.clear();
 
     const Image* im = g_session.images().byAddress(regs.pc);
@@ -1661,7 +1688,8 @@ void examineMemory(const std::string& spec, uint64_t addr) {
     for (const auto& in : insns) {
       const Image* im = g_baseRelative ? g_session.images().byAddress(in.address) : nullptr;
       uint64_t dispAddr = (g_baseRelative && im) ? (in.address - im->loadAddr) : in.address;
-      char line[256]; snprintf(line, sizeof(line), "0x%012llx  %-7s %s", (unsigned long long)dispAddr, in.mnemonic.c_str(), in.opStr.c_str());
+      std::string adisp = g_anchorValid ? fmtAddr(in.address) : ("0x" + [&]{ char h[16]; snprintf(h, sizeof(h), "%012llx", (unsigned long long)dispAddr); return std::string(h); }());
+      char line[256]; snprintf(line, sizeof(line), "%s  %-7s %s", adisp.c_str(), in.mnemonic.c_str(), in.opStr.c_str());
       std::string s(line);
       if (in.hasCallTarget) { std::string t = g_session.symbolName(in.callTarget); if (!t.empty()) s += "  ; " + t; }
       g_output.push_back(s);
@@ -1677,8 +1705,7 @@ void examineMemory(const std::string& spec, uint64_t addr) {
       std::string str; uint8_t c = 0; uint64_t a = addr; int n = 0;
       for (; n < 4096; n++) { if (!g_session.target().readMemory(a + n, &c, 1)) { c = 0; break; } if (c == 0) break;
         str += (c >= 0x20 && c < 0x7f) ? (char)c : '.'; }
-      char head[32]; snprintf(head, sizeof(head), "0x%012llx  ", (unsigned long long)a);
-      g_output.push_back(std::string(head) + "\"" + str + "\"");
+      g_output.push_back(fmtAddr(a, 12) + "  \"" + str + "\"");
       addr = a + n + 1;
     }
     g_xNextAddr = addr; // 最後の文字列の次（継続先）
@@ -1695,8 +1722,7 @@ void examineMemory(const std::string& spec, uint64_t addr) {
            size==1?'b':size==2?'h':size==4?'w':'g'); g_outputTitle = th;
   int perLine = (fmt=='a') ? 1 : size>=8 ? 2 : size>=4 ? 4 : size>=2 ? 8 : 8;
   for (int idx = 0; idx < count; ) {
-    char head[32]; snprintf(head, sizeof(head), "0x%012llx  ", (unsigned long long)(addr + (size_t)idx*size));
-    std::string s(head);
+    std::string s = fmtAddr(addr + (size_t)idx*size, 12) + "  ";
     for (int j = 0; j < perLine && idx < count; j++, idx++) {
       bool allok = true; for (int bb = 0; bb < size; bb++) if (!ok[(size_t)idx*size + bb]) { allok = false; break; }
       if (allok) {
@@ -1729,8 +1755,7 @@ void classicDump(uint64_t addr, int bytes) {
   g_session.maskBreakpoints(addr, buf.data(), (size_t)bytes); // ソフトブレイクの INT3/BRK を元バイトへ戻す（x/i と同じ）
   g_output.clear(); char th[64]; snprintf(th, sizeof(th), "メモリ 0x%llx (%d バイト)", (unsigned long long)addr, bytes); g_outputTitle = th;
   for (int i = 0; i < bytes; i += 16) {
-    char line[160]; int n = snprintf(line, sizeof(line), "0x%012llx  ", (unsigned long long)(addr + (size_t)i));
-    std::string s(line, n); std::string asc;
+    std::string s = fmtAddr(addr + (size_t)i, 12) + "  "; std::string asc;
     for (int j = 0; j < 16; j++) {
       if (i + j < bytes) {
         if (ok[i+j]) { char hx[4]; snprintf(hx, sizeof(hx), "%02x ", buf[i+j]); s += hx; uint8_t c = buf[i+j]; asc += (c>=0x20&&c<0x7f) ? (char)c : '.'; }
@@ -2317,8 +2342,7 @@ void runCommand(const std::string& line) {
     evalAsync(arg, [](bool ok, uint64_t addr, const std::string& eerr) {
       if (!ok) { g_message = "式エラー: " + eerr; return; }
       std::string w = g_session.describe(addr);
-      char buf[64]; snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)addr);
-      g_message = std::string(buf) + (w.empty() ? "  (どのイメージにも入っていない)" : ("  " + w));
+      g_message = fmtAddr(addr) + (w.empty() ? "  (どのイメージにも入っていない)" : ("  " + w));
     });
   } else if (cmd == "what" || cmd == "whatis" || cmd == "w?") {
     // アドレスの「正体」を推定: コード/データ/定数/スタック/ヒープ/vtable/関数ポインタ など。
@@ -2994,9 +3018,9 @@ void runCommand(const std::string& line) {
         if (show > budget) { show = budget; budgetHit = true; }
         budget -= show;
         bool more = show < reg.len; // 全部は見せ切れていない
-        char head[96];
-        snprintf(head, sizeof(head), "0x%012llx  +0x%llx (%lluB)",
-                 (unsigned long long)reg.addr, (unsigned long long)reg.len, (unsigned long long)reg.len);
+        char head[160];
+        snprintf(head, sizeof(head), "%s  +0x%llx (%lluB)",
+                 fmtAddr(reg.addr, 12).c_str(), (unsigned long long)reg.len, (unsigned long long)reg.len);
         if (show <= 16) { // 1 行に収める（先頭プレビュー）
           int n = (int)std::min<uint64_t>(show, (uint64_t)reg.previewLen);
           std::string hex, asc;
@@ -3028,6 +3052,30 @@ void runCommand(const std::string& line) {
   } else if (cmd == "baseoff" || cmd == "baseon") {
     g_baseRelative = (cmd == "baseoff"); // baseoff=イメージ先頭からの相対値 / baseon=実アドレス(既定)
     g_message = std::string("逆アセンブルのアドレス表示: ") + (g_baseRelative ? "イメージ先頭からの相対値" : "実アドレス");
+  } else if (cmd == "anchor") {
+    // アドレス表示のアンカーを設定。以降、絶対アドレスは「<式>±0xNN」で表示（生アドレスは置換）。
+    // 式はシンボル/注釈名/$reg/数値など。停止ごとに再評価（$rdi 等は追従）。解除は anchor -、現在値は anchor。
+    std::string a = trimStr(arg);
+    if (a.empty()) {
+      if (g_anchorExpr.empty()) g_message = "アンカー未設定（設定: anchor <式>  例 anchor $rdi / anchor main。解除: anchor -）";
+      else {
+        refreshAnchor();
+        char b[160];
+        if (g_anchorValid) snprintf(b, sizeof(b), "アンカー: %s = 0x%llx（絶対アドレスは %s±0xNN で表示）", g_anchorExpr.c_str(), (unsigned long long)g_anchorVal, g_anchorExpr.c_str());
+        else snprintf(b, sizeof(b), "アンカー: %s（今は評価できず＝従来表示。停止中に再評価）", g_anchorExpr.c_str());
+        g_message = b;
+      }
+    } else if (a == "-" || a == "off") {
+      g_anchorExpr.clear(); g_anchorValid = false;
+      g_message = "アンカー解除（アドレスは通常の 0x… 表示に戻した）";
+    } else {
+      // 式として妥当か、今その場で一度評価してみる（停止中なら値も表示）。
+      g_anchorExpr = a; refreshAnchor();
+      char b[192];
+      if (g_anchorValid) snprintf(b, sizeof(b), "アンカー設定: %s = 0x%llx（以降アドレスは %s±0xNN で表示）", a.c_str(), (unsigned long long)g_anchorVal, a.c_str());
+      else snprintf(b, sizeof(b), "アンカー設定: %s（停止中でないか未解決。停止時に評価して反映）", a.c_str());
+      g_message = b;
+    }
   } else if (cmd == "mouse") {
     // マウス通知の ON/OFF。OFF 中は端末標準のドラッグ選択・コピーが戻る（クリック操作は無効になる）。
     bool on = g_term.mouseOn();
@@ -3112,6 +3160,7 @@ void runCommand(const std::string& line) {
       "  :p <式>  :p/x  :p/d         式の値を表示（10進+16進 / 16進 / 10進）",
       "  :intel / :atandt           逆アセンブルの記法を Intel / AT&T(既定) に切替（x86）",
       "  :baseoff / :baseon         逆アセンブルのアドレスを イメージ先頭相対 / 実アドレス(既定) で表示",
+      "  :anchor <式> / :anchor -   アドレス表示のアンカー設定/解除。設定中は絶対アドレスを <式>±0xNN で表示（例 anchor $rdi / anchor main）。停止ごとに再評価",
       "  :mouse [on|off]            マウス操作の ON/OFF（省略でトグル）。ON=クリック/ドラッグ選択コピー、OFF=端末側の選択に戻す",
       "  :dis [<式>]                逆アセンブル画面をそのアドレスへ移動（省略で現在 PC へ。以降 ↑↓/Ctrl+F）",
       "  :x <式> [バイト数]         メモリ 16 進ダンプ（バイト数省略で画面いっぱい。ブレイク領域は元バイト表示）",
@@ -3193,7 +3242,7 @@ void runCommand(const std::string& line) {
 // コマンド名の TAB 補完（最初の語のみ。引数部では何もしない）。
 void completeCommand() {
   if (g_cmdline.find(' ') != std::string::npos) return;
-  static const char* CMDS[] = {"attach", "detach", "run", "runroot", "runasroot", "launch", "restart", "rerun", "auto", "sym", "what", "whatis", "fnsize", "funcsize", "fsize", "quit", "p", "setmem", "memset", "wf", "rf", "intel", "atandt", "baseoff", "baseon", "dr", "dis", "libs", "syms", "uselib", "b", "bh", "tb", "tbh", "bl", "be", "bedit", "bd", "bt",
+  static const char* CMDS[] = {"attach", "detach", "run", "runroot", "runasroot", "launch", "restart", "rerun", "auto", "sym", "what", "whatis", "fnsize", "funcsize", "fsize", "quit", "p", "setmem", "memset", "wf", "rf", "intel", "atandt", "baseoff", "baseon", "anchor", "nz", "nonzero", "dr", "dis", "libs", "syms", "uselib", "b", "bh", "tb", "tbh", "bl", "be", "bedit", "bd", "bt",
                                "w", "reg", "x", "map", "img", "seg", "help", "ann", "memo", "unann", "anns", "struct", "types", "scwatch", "scstop", "mouse"};
   std::vector<std::string> cands;
   for (const char* c : CMDS)
@@ -3731,6 +3780,7 @@ bool onStoppedEvent() {
   }
   g_session.refreshImages();
   g_session.refreshAnnotations(); // ユーザ注釈を（外部編集を含め）読み直し、停止表示・BT に反映（条件2）
+  refreshAnchor();                // アンカー式を再評価（$rdi 等のレジスタ参照を今停止の値へ追従）
   g_session.refineSyscallStopThread(); // syscall 停止キャッチポイントなら発火スレッドを確定（複数スレッド対応）
   g_session.warmSymbols(); // 初回停止でイメージが揃ったら裏でシンボルを先読み（idempotent）
   if (g_interactive) g_session.ensureDyldNotifier(); // dlopen 追従フックを設置（冪等。dyld 初期化後＝この停止で有効）
