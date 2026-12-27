@@ -323,6 +323,34 @@ std::string TargetSession::describeCallArgs(uint64_t target) {
     return nullptr;
   };
 
+  // ポインタ引数の推定解釈。現フレーム内なら $rbp±/$rsp+、シンボルに当たれば <sym>+off、
+  // PC と同じイメージ内なら current+off、別イメージなら <image>+off。どれにも当たらなければ空。
+  uint64_t curPc = a.pc(st);
+  uint64_t fpv   = a.fp(st);
+  uint64_t spv   = a.sp(st);
+  bool isArm = std::string(a.name()) == "arm64";
+  const char* fpName = isArm ? "x29" : "rbp";
+  const char* spName = isArm ? "sp"  : "rsp";
+  const Image* pcImg = images_.byAddress(curPc);
+  auto hexoff = [](int64_t d) -> std::string {
+    char b[32]; snprintf(b, sizeof(b), "%s0x%llx", d < 0 ? "-" : "+",
+                         (unsigned long long)(d < 0 ? -d : d)); return b;
+  };
+  auto describePtr = [&](uint64_t v) -> std::string {
+    if (!v) return std::string();
+    const int64_t WIN = 0x20000;                        // 128KB: この範囲ならフレーム内とみなす
+    if (fpv) { int64_t d = (int64_t)(v - fpv); if (d <= WIN && d >= -WIN) return std::string("$") + fpName + hexoff(d); }
+    if (spv) { int64_t d = (int64_t)(v - spv); if (d <= WIN && d >= -WIN) return std::string("$") + spName + hexoff(d); }
+    const Image* img = images_.byAddress(v);
+    if (img) {
+      std::string s = symbolName(v);
+      if (!s.empty() && s != img->name) return s;       // 実シンボル（関数/データ）に当たった
+      int64_t off = (int64_t)(v - img->loadAddr);       // シンボル無し → イメージ基準
+      return (img == pcImg ? std::string("current") : img->name) + hexoff(off);
+    }
+    return std::string();                               // ヒープ等は未解釈（生アドレス）
+  };
+
   unsigned any = api->strMask | api->handleMask | api->sizeMask | api->valMask;
   int maxArg = 0;
   for (int i = 0; i < 6; i++) if (any & (1u << i)) maxArg = i;
@@ -339,7 +367,10 @@ std::string TargetSession::describeCallArgs(uint64_t target) {
       unsigned b = (unsigned)(v & 0xff);
       char vb[24]; snprintf(vb, sizeof(vb), "%u", b); args += vb;
       if (isprint(b)) { args += " '"; args += (char)b; args += "'"; }
-    } else args += hex;
+    } else { // ポインタ/アドレス引数: 生アドレス＋推定解釈（当たれば "(…)" を添える）
+      std::string interp = describePtr(v);
+      args += std::string(hex) + (interp.empty() ? std::string() : (" (" + interp + ")"));
+    }
   }
   return sym + "(" + args + ")";
 }
