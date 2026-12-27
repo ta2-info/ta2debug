@@ -278,8 +278,6 @@ ParseResult hReg(Ctx c) {
 
 ParseResult hDr(Ctx c) {
   if (c.dbg.state() != RunState::Stopped) return errorResult(MsgId::ErrDrNeedsStop);
-  std::string a = trimStr(c.arg);
-  if (a == "clear" || a == "reset" || a == "0") return ui(UiAction::ClearDebugRegisters);
   return ui(UiAction::ShowDebugRegisters);
 }
 

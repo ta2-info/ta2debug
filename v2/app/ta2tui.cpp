@@ -338,8 +338,6 @@ private:
       case UiAction::ShowRegister: { uint64_t v = 0; if (dbg_.readRegister(a.text, v)) { char b[32]; snprintf(b, sizeof(b), "0x%llx", (unsigned long long)v); status_ = a.text + " = " + b; } else status_ = tr_.tr(Msg::of(MsgId::UiUnknownRegister).str("name", a.text)); break; }
       case UiAction::ShowVectorRegisters: openOverlay(tr_.tr(Msg::of(MsgId::UiVecTitle)), report_.vectorRegisters(dbg_.vectorRegisters(), a.text)); break;
       case UiAction::ShowDebugRegisters: openOverlay(tr_.tr(Msg::of(MsgId::UiDrTitle)), report_.debugRegisters(dbg_.debugRegisters())); break;
-      case UiAction::ClearDebugRegisters:
-        status_ = tr_.tr(Msg::of(dbg_.clearDebugRegisters() ? MsgId::UiDrCleared : MsgId::UiDrClearNoHw)); break;
       case UiAction::ShowSyscallWatch: openOverlay(tr_.tr(Msg::of(MsgId::UiTitleSyscall)), report_.syscallWatch(dbg_.syscallWatch())); break;
       case UiAction::ShowSyscallStop: openOverlay(tr_.tr(Msg::of(MsgId::UiTitleSyscall)), report_.syscallStop(dbg_.syscallWatch())); break;
       case UiAction::ShowSyscallNames: { SyscallNameList ns; Msg err;

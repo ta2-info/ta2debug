@@ -93,7 +93,6 @@ void Stepper::releaseForDetach() {
   }
   stopIsImageLoad_ = false; // v1 Session::detach の末尾と同じ（次の対象へ内部停止フラグを持ち越さない）
   stopIsThreadStart_ = false;
-  hwTempReset_ = false; // tempClearDebugRegs の保留フラグも落とす
 }
 
 // dtrace の stop() で既にカーネルが対象タスクを suspend 済みの状態で呼ばれる（consumer スレッド）。
@@ -165,18 +164,6 @@ void Stepper::clearHwHitOn(thread_act_t t) {
   if (!target_.getDebugState(t, ds.data())) return;
   target_.arch().clearHwHitStatus(ds.data());
   target_.setDebugState(t, ds.data());
-}
-
-// 停止中スレッドのデバッグレジスタを一時的に全ゼロへ（カレントスレッドのみ・レジスタのみ）。
-// ブレイク登録(bps_)は触らないので、次の cont/step（applyResume 冒頭の hwTempReset_ 処理）で
-// writeHwToThreads により全スレッドへ HW が復活する＝「一時的なリセットに見せかける」。
-bool Stepper::tempClearDebugRegs() {
-  if (!target_.isAttached() || !stopped_.load()) return false;
-  if (!bps_.hasAnyHw()) return false;                    // HW ブレイク/ウォッチが無ければ無意味
-  std::vector<uint8_t> ds(target_.arch().debugStateCount() * sizeof(natural_t), 0); // 全ゼロ
-  if (!target_.setDebugState(stopThread_, ds.data())) return false;                 // カレントスレッドだけ
-  hwTempReset_ = true;                                   // 次の再開で全復活
-  return true;
 }
 
 // ウォッチ命中の判定。x86 は DR6 の発火ビットからスロットを得てウォッチを特定し、DR6 をクリアする。
@@ -396,9 +383,6 @@ kern_return_t Stepper::onException(thread_act_t thread, exception_type_t exc,
 
 void Stepper::applyResume(Resume d, thread_act_t thread) {
   Arch& a = target_.arch();
-
-  // tempClearDebugRegs で一時ゼロ化したデバッグレジスタを、再開時に全スレッドへ復活させる。
-  if (hwTempReset_) { hwTempReset_ = false; writeHwToThreads(); }
 
   // クラッシュ停止からの継続/ステップ。未解決のフォルト命令は「またげ」ない
   // （KERN_SUCCESS で再実行しても同じ所でまた落ちる）ので、例外ポートを本来のハンドラへ

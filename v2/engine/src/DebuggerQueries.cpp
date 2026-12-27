@@ -142,12 +142,6 @@ DebugRegisters Debugger::debugRegisters(ThreadId t) {
   return out;
 }
 
-bool Debugger::clearDebugRegisters() {
-  QueryLock lk(stateMu_, teardown_);
-  if (!lk || !stoppedLocked()) return false;
-  return session_.tempClearDebugRegs();
-}
-
 // 逆アセンブル（v1 drawDisassembly の算出部）。関数見出し・ソース行・ブレイク印・飛び先・syscall 注記を
 // 行ごとの構造で返す。maxRows > 0 のときは v1 と同じ行割り当て（見出し・ソース行も 1 行）で打ち切る。
 DisasmResult Debugger::disassemble(uint64_t addr, int count, DisasmOptions o, ThreadId t) {

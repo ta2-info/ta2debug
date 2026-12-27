@@ -89,9 +89,6 @@ public:
   bool readRegister(const std::string& name, uint64_t& out, ThreadId t = 0);
   VectorRegisters vectorRegisters(ThreadId t = 0);
   DebugRegisters debugRegisters(ThreadId t = 0);
-  // 停止中スレッドのデバッグレジスタを一時的に全ゼロへ（カレントのみ・レジスタのみ。次の c/s/n で復活）。
-  // 停止中・HW ありのとき true。
-  bool clearDebugRegisters();
   // addr=0 なら表示スレッドの PC から。ブレイク命令は元命令で見せる。
   DisasmResult disassemble(uint64_t addr, int count, DisasmOptions o = DisasmOptions(), ThreadId t = 0);
   // top の insns 命令前のアドレス（上スクロール用。v1 disasmBack）。同期できなければ top。

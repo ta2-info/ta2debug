@@ -227,8 +227,6 @@ private:
       }
       case UiAction::ShowVectorRegisters: emit(report_.vectorRegisters(dbg_.vectorRegisters(), a.text)); break;
       case UiAction::ShowDebugRegisters: emit(report_.debugRegisters(dbg_.debugRegisters())); break;
-      case UiAction::ClearDebugRegisters:
-        emit1(tr_.tr(Msg::of(dbg_.clearDebugRegisters() ? MsgId::UiDrCleared : MsgId::UiDrClearNoHw))); break;
       case UiAction::ShowSyscallWatch: emit(report_.syscallWatch(dbg_.syscallWatch())); break;
       case UiAction::ShowSyscallStop: emit(report_.syscallStop(dbg_.syscallWatch())); break;
       case UiAction::ShowSyscallNames: {
@@ -767,7 +765,6 @@ J toolsList() {
     schemaOf({{"addr","string","Address expression.",true},{"max","integer","Max bytes to scan (default 256).",false}}));
   addTool(tools, "vector_registers", "Vector/FP registers (xmm/v) at the stop.", schemaOf({{"thread","integer","Thread id (0 = stop thread).",false}}));
   addTool(tools, "debug_registers", "Raw debug registers (dr/bvr...) at the stop.", schemaOf({{"thread","integer","Thread id (0 = stop thread).",false}}));
-  addTool(tools, "clear_debug_registers", "Temporarily zero the stop thread's debug registers (current thread only; breakpoints stay registered and are restored on the next continue/step). Returns ok + a message.", schemaOf({}));
   addTool(tools, "set_syntax", "Set disassembly syntax to 'intel' or 'att' (x86 only).", schemaOf({{"syntax","string","'intel' or 'att'.",true}}));
 
   // 汎用
@@ -1037,12 +1034,6 @@ bool handleToolCall(McpEngine& eng, const J& params, J& out) {
   }
   if (name == "vector_registers") { out = toolJson(jVectors(eng.dbg().vectorRegisters((ThreadId)aInt(args, "thread", 0)))); return true; }
   if (name == "debug_registers")  { out = toolJson(jDebugRegs(eng.dbg().debugRegisters((ThreadId)aInt(args, "thread", 0)))); return true; }
-  if (name == "clear_debug_registers") {
-    bool ok = eng.dbg().clearDebugRegisters();
-    J o = J::object(); o.set("ok", J::boolean(ok));
-    o.set("message", J::string(eng.tr().tr(Msg::of(ok ? MsgId::UiDrCleared : MsgId::UiDrClearNoHw))));
-    out = toolJson(o); return true;
-  }
   if (name == "set_syntax") {
     std::string s = aStr(args, "syntax");
     if (s != "intel" && s != "att" && s != "atandt") { out = toolErr("syntax must be 'intel' or 'att'"); return true; }
