@@ -2073,6 +2073,7 @@ void Session::detach() {
   target_.detach();
   dyldNotifyAddr_ = 0; stopIsImageLoad_ = false; // 次の起動/アタッチで通知フックを張り直す
   threadNotifyAddr_ = 0; stopIsThreadStart_ = false; // 新スレッド追従フックも同様にリセット
+  hwTempReset_ = false; // :dr clear の保留フラグも落とす
 }
 
 void Session::decide(Resume r) {
@@ -2107,6 +2108,18 @@ void Session::clearHwHitOn(thread_act_t t) {
   if (!target_.getDebugState(t, ds.data())) return;
   arch().clearHwHitStatus(ds.data());
   target_.setDebugState(t, ds.data());
+}
+
+// 停止中スレッドのデバッグレジスタを一時的に全ゼロへ（カレントスレッドのみ・レジスタのみ）。
+// ブレイク登録(bps_)は触らないので、次の cont/step（applyResume 冒頭の hwTempReset_ 処理）で
+// writeHwToThreads により全スレッドへ HW が復活する＝「一時的なリセットに見せかける」。
+bool Session::tempClearDebugRegs() {
+  if (!target_.isAttached() || !stopped_.load()) return false;
+  if (!bps_.hasAnyHw()) return false;                    // そもそも HW ブレイク/ウォッチが無ければ無意味
+  std::vector<uint8_t> ds(arch().debugStateCount() * sizeof(natural_t), 0); // 全ゼロ
+  if (!target_.setDebugState(stopThread_, ds.data())) return false;         // カレントスレッドだけ消す
+  hwTempReset_ = true;                                   // 次の再開で全復活させる
+  return true;
 }
 
 // ウォッチ命中の判定。x86 は DR6 の発火ビットからスロットを得てウォッチを特定し、DR6 をクリアする。
@@ -2368,6 +2381,10 @@ kern_return_t Session::onException(thread_act_t thread, exception_type_t exc,
 
 void Session::applyResume(Resume d, thread_act_t thread) {
   Arch& a = target_.arch();
+
+  // :dr clear で一時的にゼロ化したデバッグレジスタを、再開時に全スレッドへ復活させる
+  // （カレントスレッドだけ消していたが、ここで現在の HW ブレイク集合を書き戻す）。
+  if (hwTempReset_) { hwTempReset_ = false; writeHwToThreads(); }
 
   // クラッシュ停止からの継続/ステップ。未解決のフォルト命令は「またげ」ない
   // （KERN_SUCCESS で再実行しても同じ所でまた落ちる）ので、例外ポートを本来のハンドラへ
