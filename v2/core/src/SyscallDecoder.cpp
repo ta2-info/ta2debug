@@ -20,8 +20,16 @@ std::string SyscallCall::text() const {
 }
 
 bool decodeSyscallAt(Target& target, const Breakpoints& bps, uint64_t pc,
-                     const void* threadState, SyscallCall& out) {
+                     const void* threadState, SyscallCall& out,
+                     const std::function<std::string(uint64_t)>& describePtr) {
   Arch& a = target.arch();
+  // アドレスを "0xADDR (解釈)" に整形（describePtr があり、解釈が得られたときだけ括弧を添える）。
+  auto withPtr = [&](uint64_t v) -> std::string {
+    char hex[24]; snprintf(hex, sizeof(hex), "0x%llx", (unsigned long long)v);
+    if (!describePtr) return hex;
+    std::string ip = describePtr(v);
+    return ip.empty() ? std::string(hex) : (std::string(hex) + " (" + ip + ")");
+  };
 
   // 停止位置の命令が syscall/svc か（ブレイク命令バイトは元に戻して判定）
   uint8_t code[16] = {}; size_t got = 0;
@@ -67,10 +75,10 @@ bool decodeSyscallAt(Target& target, const Breakpoints& bps, uint64_t pc,
   };
   // mach_msg_header_t を読む: msgh_bits 分解・id・ポート、COMPLEX ならディスクリプタも解析。
   auto machHeader = [&](uint64_t p) -> std::string {
-    char hx[24]; snprintf(hx, sizeof(hx), "0x%llx", (unsigned long long)p);
     if (!p) return "NULL";
+    std::string ptr = withPtr(p);                     // バッファポインタ＋推定解釈（$rbp±/sym 等）
     uint32_t h[6] = {}; // bits,size,remote,local,voucher,id
-    if (!target.readMemory(p, h, sizeof(h))) return hx;
+    if (!target.readMemory(p, h, sizeof(h))) return ptr;
     // msgh_id を MIG ルーチン名へ（例 id=3603=thread_get_state）。
     std::string idstr = std::to_string((int)h[5]);
     std::string rtn = migMsgName(h[5]);
@@ -94,7 +102,7 @@ bool decodeSyscallAt(Target& target, const Breakpoints& bps, uint64_t pc,
       }
     }
     // 行が長く flavor が画面外に切れるため、size・ポート・disposition は省略し id と flavor だけ。
-    std::string out = std::string(hx) + " {id=" + idstr + flavorStr + "}";
+    std::string out = ptr + " {id=" + idstr + flavorStr + "}";
 
     // COMPLEX: ヘッダ(24B)直後の body(descriptor_count) とディスクリプタ列を解析（64bit ユーザ ABI）。
     if (h[0] & MACH_MSGH_BITS_COMPLEX) {
@@ -156,7 +164,8 @@ bool decodeSyscallAt(Target& target, const Breakpoints& bps, uint64_t pc,
       case 'r': arg.text = decPortRight(v); break;          // Mach ポート権利
       case 'm': arg.text = decMsgType(v); break;            // メッセージ型 disposition
       case 'v': arg.text = decVmFlags(v); break;            // VM フラグ
-      default:  snprintf(hex, sizeof(hex), "0x%llx", (unsigned long long)v); arg.text = hex; break; // x / p
+      case 'p': arg.text = withPtr(v); break;               // ポインタ: 推定解釈を併記
+      default:  snprintf(hex, sizeof(hex), "0x%llx", (unsigned long long)v); arg.text = hex; break; // x（ポート/フラグ等は生）
     }
     return arg;
   };

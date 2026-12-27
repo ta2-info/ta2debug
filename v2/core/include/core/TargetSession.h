@@ -102,6 +102,10 @@ public:
   // 停止中のレジスタから引数を読んで "dlsym(0x.., \"foo\")" / "objc_msgSend  +[NSString length]" の
   // ように整形して返す。該当しなければ空文字。停止中のみ有効。
   std::string describeCallArgs(uint64_t target);
+  // アドレスの推定解釈（停止中のみ）。現フレーム内なら $rbp±/$rsp+、シンボルなら <sym>+off、
+  // PC と同じイメージ内なら current+off、別イメージなら <image>+off。どれにも当たらなければ空。
+  // describeCallArgs（memcpy 等の引数）や syscall 表示（mach_msg バッファ等）のアドレス併記に共用。
+  std::string describePtr(uint64_t addr);
   // 停止位置が call 命令なら、その飛び先（直値 / 間接は BranchResolver で解決）に describeCallArgs を
   // 適用した注釈を返す。call でない・解決不能・該当関数でなければ空文字。停止中のみ有効。
   std::string callAnnotationAtStop();

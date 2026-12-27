@@ -6,6 +6,7 @@
 // 番号レジスタのクラス判定（BSD / Mach）は Arch::decodeSyscallNumber に委ねる（§9.2。v1 は
 // ここに x86 / arm64 の判定が混在していた）。名前・フラグ名は翻訳対象外（§8.1-4）。
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -35,7 +36,11 @@ struct SyscallCall {
 // pc の命令が syscall / svc なら、threadState（そのスレッドの状態バッファ）の番号・引数レジスタを
 // 解析して out に入れ true。該当しない・読めないなら false。ブレイク命令バイトは bps で元命令に
 // 戻して判定する。ポインタ引数は対象メモリの参照先（文字列・バッファ・mach_msg ヘッダ）も読む。
+// describePtr（任意）: ポインタ引数/ mach_msg バッファのアドレスを "$rbp-0x20" / "<sym>+0x10" 等へ
+// 推定解釈するコールバック。空を返せば生アドレスのまま。未指定なら解釈なし（従来どおり）。
+// ta2core は単体でシンボル表を持たないため、解決は呼び出し側（TargetSession::describePtr）に委ねる。
 bool decodeSyscallAt(Target& target, const Breakpoints& bps, uint64_t pc,
-                     const void* threadState, SyscallCall& out);
+                     const void* threadState, SyscallCall& out,
+                     const std::function<std::string(uint64_t)>& describePtr = {});
 
 } // namespace ta2

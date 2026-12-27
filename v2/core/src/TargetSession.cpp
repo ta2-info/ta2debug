@@ -167,7 +167,9 @@ std::string TargetSession::symbolName(uint64_t addr) {
 
 bool TargetSession::syscallAtStop(SyscallCall& out) {
   if (!stepper_.stopped()) return false;
-  return decodeSyscallAt(target_, bps_, stepper_.stopPc(), stepper_.stopState().data(), out);
+  // mach_msg バッファやポインタ引数を $rbp±/<sym>+ 等へ推定解釈（describePtr を委譲）。
+  return decodeSyscallAt(target_, bps_, stepper_.stopPc(), stepper_.stopState().data(), out,
+                         [this](uint64_t a) { return describePtr(a); });
 }
 
 namespace {
@@ -192,6 +194,28 @@ const StrApi kStrApis[] = {
   {"strcpy_chk",1u<<1}, {"stpcpy_chk",1u<<1}, {"strcat_chk",(1u<<0)|(1u<<1)}, {"strncpy_chk",1u<<1,0,1u<<2}, {"strncat_chk",(1u<<0)|(1u<<1),0,1u<<2},
 };
 } // namespace
+
+std::string TargetSession::describePtr(uint64_t addr) {
+  if (!addr || !stepper_.stopped() || !target_.isAttached()) return std::string();
+  Arch& a = target_.arch();
+  const void* st = stepper_.stopState().data();
+  uint64_t fpv = a.fp(st), spv = a.sp(st), pcv = a.pc(st);
+  bool isArm = std::string(a.name()) == "arm64";
+  auto off = [](int64_t d) -> std::string {
+    char b[32]; snprintf(b, sizeof(b), "%s0x%llx", d < 0 ? "-" : "+", (unsigned long long)(d < 0 ? -d : d)); return b;
+  };
+  const int64_t WIN = 0x20000;                        // 128KB: この範囲ならフレーム内とみなす
+  if (fpv) { int64_t d = (int64_t)(addr - fpv); if (d <= WIN && d >= -WIN) return std::string("$") + (isArm ? "x29" : "rbp") + off(d); }
+  if (spv) { int64_t d = (int64_t)(addr - spv); if (d <= WIN && d >= -WIN) return std::string("$") + (isArm ? "sp" : "rsp") + off(d); }
+  const Image* img = images_.byAddress(addr);
+  if (img) {
+    std::string s = symbolName(addr);
+    if (!s.empty() && s != img->name) return s;       // 実シンボル（関数/データ）に当たった
+    int64_t o = (int64_t)(addr - img->loadAddr);      // シンボル無し → イメージ基準
+    return (img == images_.byAddress(pcv) ? std::string("current") : img->name) + off(o);
+  }
+  return std::string();                               // ヒープ等は未解釈（生アドレス）
+}
 
 std::string TargetSession::describeCallArgs(uint64_t target) {
   if (!stepper_.stopped() || !target_.isAttached() || target == 0) return std::string();
@@ -323,33 +347,6 @@ std::string TargetSession::describeCallArgs(uint64_t target) {
     return nullptr;
   };
 
-  // ポインタ引数の推定解釈。現フレーム内なら $rbp±/$rsp+、シンボルに当たれば <sym>+off、
-  // PC と同じイメージ内なら current+off、別イメージなら <image>+off。どれにも当たらなければ空。
-  uint64_t curPc = a.pc(st);
-  uint64_t fpv   = a.fp(st);
-  uint64_t spv   = a.sp(st);
-  bool isArm = std::string(a.name()) == "arm64";
-  const char* fpName = isArm ? "x29" : "rbp";
-  const char* spName = isArm ? "sp"  : "rsp";
-  const Image* pcImg = images_.byAddress(curPc);
-  auto hexoff = [](int64_t d) -> std::string {
-    char b[32]; snprintf(b, sizeof(b), "%s0x%llx", d < 0 ? "-" : "+",
-                         (unsigned long long)(d < 0 ? -d : d)); return b;
-  };
-  auto describePtr = [&](uint64_t v) -> std::string {
-    if (!v) return std::string();
-    const int64_t WIN = 0x20000;                        // 128KB: この範囲ならフレーム内とみなす
-    if (fpv) { int64_t d = (int64_t)(v - fpv); if (d <= WIN && d >= -WIN) return std::string("$") + fpName + hexoff(d); }
-    if (spv) { int64_t d = (int64_t)(v - spv); if (d <= WIN && d >= -WIN) return std::string("$") + spName + hexoff(d); }
-    const Image* img = images_.byAddress(v);
-    if (img) {
-      std::string s = symbolName(v);
-      if (!s.empty() && s != img->name) return s;       // 実シンボル（関数/データ）に当たった
-      int64_t off = (int64_t)(v - img->loadAddr);       // シンボル無し → イメージ基準
-      return (img == pcImg ? std::string("current") : img->name) + hexoff(off);
-    }
-    return std::string();                               // ヒープ等は未解釈（生アドレス）
-  };
 
   unsigned any = api->strMask | api->handleMask | api->sizeMask | api->valMask;
   int maxArg = 0;
