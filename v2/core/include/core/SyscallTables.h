@@ -40,5 +40,9 @@ std::string decVmFlags(uint64_t v);
 std::string decMsghBits(uint32_t bits); // mach_msg の msgh_bits（remote/local の disposition と COMPLEX）
 const char* machDescType(uint32_t t);   // mach_msg ディスクリプタ種別名
 
+// msgh_id を MIG ルーチン名へ（例 3603→"thread_get_state"）。返信(id>=base+100)は "…(reply)"。
+// 該当サブシステムの skip/範囲外は "subsys+N"、どのサブシステムにも入らなければ空文字。
+std::string migMsgName(uint32_t id);
+
 } // namespace syscall_tables
 } // namespace ta2

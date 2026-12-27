@@ -71,10 +71,30 @@ bool decodeSyscallAt(Target& target, const Breakpoints& bps, uint64_t pc,
     if (!p) return "NULL";
     uint32_t h[6] = {}; // bits,size,remote,local,voucher,id
     if (!target.readMemory(p, h, sizeof(h))) return hx;
-    char buf[160];
-    snprintf(buf, sizeof(buf), "%s {id=%d size=%u %s rport=%s lport=%s}", hx, (int)h[5], h[1],
-             decMsghBits(h[0]).c_str(), decPortName(h[2]).c_str(), decPortName(h[3]).c_str());
-    std::string out = buf;
+    // msgh_id を MIG ルーチン名へ（例 id=3603=thread_get_state）。
+    std::string idstr = std::to_string((int)h[5]);
+    std::string rtn = migMsgName(h[5]);
+    if (!rtn.empty()) idstr += "=" + rtn;
+
+    // thread/act/task の get_state/set_state は本体先頭(NDR 8B の次 = offset 32)に flavor。
+    // 単純(非 COMPLEX)かつ送信(SEND)時のみ解釈し、x86_DEBUG_STATE64 等の名前へ（arch 依存）。
+    std::string flavorStr; // 先頭スペース込み " flavor=..."（無ければ空）
+    uint64_t opt = a.syscallArgReg(threadState, 1); // mach_msg*_trap の option は arg1
+    if ((opt & MACH_SEND_MSG) && !(h[0] & MACH_MSGH_BITS_COMPLEX) &&
+        rtn.size() >= 10 &&
+        (rtn.compare(rtn.size()-10, 10, "_get_state") == 0 ||
+         rtn.compare(rtn.size()-10, 10, "_set_state") == 0)) {
+      uint32_t flavor = 0;
+      if (target.readMemory(p + 32, &flavor, 4)) {
+        const char* fn = a.threadStateFlavorName(flavor);
+        char fb[64];
+        if (fn) snprintf(fb, sizeof(fb), " flavor=%s", fn);
+        else    snprintf(fb, sizeof(fb), " flavor=%u", flavor);
+        flavorStr = fb;
+      }
+    }
+    // 行が長く flavor が画面外に切れるため、size・ポート・disposition は省略し id と flavor だけ。
+    std::string out = std::string(hx) + " {id=" + idstr + flavorStr + "}";
 
     // COMPLEX: ヘッダ(24B)直後の body(descriptor_count) とディスクリプタ列を解析（64bit ユーザ ABI）。
     if (h[0] & MACH_MSGH_BITS_COMPLEX) {

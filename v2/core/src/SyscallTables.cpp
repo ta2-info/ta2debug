@@ -311,5 +311,126 @@ const char* machDescType(uint32_t t) {
   }
 }
 
+// --- MIG メッセージ ID の解釈 ---------------------------------------------
+// MIG が生成するリクエストの msgh_id は「サブシステム base + ルーチン添字」。
+// 添字は .defs 内の宣言順で、skip; も 1 枠消費する（nullptr で表現）。
+// userspace(libsyscall) ビルドの並びを XNU osfmk/mach/*.defs から採録。返信は id+100。
+namespace {
+struct MigSubsystem { uint32_t base; const char* name; const char* const* routines; size_t count; };
+
+const char* const kMig_mach_host[] = { // base 200
+  "host_info","host_kernel_version","host_page_size","mach_memory_object_memory_entry",
+  "host_processor_info","host_get_io_master","host_get_clock_service","kmod_get_info",
+  nullptr/*host_zone_info*/,"host_virtual_physical_table_info",nullptr,nullptr,nullptr,
+  "processor_set_default","processor_set_create","mach_memory_object_memory_entry_64",
+  "host_statistics","host_request_notification","host_lockgroup_info","host_statistics64",
+  "mach_zone_info","mach_zone_force_gc","host_create_mach_voucher",
+  "host_register_mach_voucher_attr_manager","host_set_atm_diagnostic_flag",
+  "host_get_atm_diagnostic_flag","mach_memory_info","host_set_multiuser_config_flags",
+  "host_get_multiuser_config_flags","mach_zone_info_for_zone",
+};
+const char* const kMig_host_priv[] = { // base 400
+  "host_get_boot_info","host_reboot","host_priv_statistics","host_default_memory_manager",
+  "vm_wire","thread_wire","vm_allocate_cpm","host_processors","host_get_clock_control",
+  "kmod_create","kmod_destroy","kmod_control","host_get_special_port","host_set_special_port",
+  "host_set_exception_ports","host_get_exception_ports","host_swap_exception_ports",
+  nullptr,"mach_vm_wire","host_processor_sets","host_processor_set_priv",nullptr,nullptr,
+  "host_set_UNDServer","host_get_UNDServer","kext_request",
+};
+const char* const kMig_exc[] = { // base 2401
+  "exception_raise","exception_raise_state","exception_raise_state_identity",
+};
+const char* const kMig_mach_exc[] = { // base 2405
+  "mach_exception_raise","mach_exception_raise_state","mach_exception_raise_state_identity",
+};
+const char* const kMig_mach_port[] = { // base 3200
+  "mach_port_names","mach_port_type","mach_port_rename","mach_port_allocate_name",
+  "mach_port_allocate","mach_port_destroy","mach_port_deallocate","mach_port_get_refs",
+  "mach_port_mod_refs","mach_port_peek","mach_port_set_mscount","mach_port_get_set_status",
+  "mach_port_move_member","mach_port_request_notification","mach_port_insert_right",
+  "mach_port_extract_right","mach_port_set_seqno","mach_port_get_attributes",
+  "mach_port_set_attributes","mach_port_allocate_qos","mach_port_allocate_full",
+  "task_set_port_space","mach_port_get_srights","mach_port_space_info",
+  "mach_port_dnrequest_info","mach_port_kernel_object","mach_port_insert_member",
+  "mach_port_extract_member","mach_port_get_context","mach_port_set_context",
+  "mach_port_kobject","mach_port_construct","mach_port_destruct","mach_port_guard",
+  "mach_port_unguard","mach_port_space_basic_info","mach_port_special_reply_port_reset_link",
+  "mach_port_guard_with_flags","mach_port_swap_guard","mach_port_kobject_description",
+  "mach_port_is_connection_for_service","mach_port_get_service_port_info",
+  "mach_port_assert_attributes",
+};
+const char* const kMig_task[] = { // base 3400
+  "task_create","task_terminate","task_threads","mach_ports_register","mach_ports_lookup",
+  "task_info","task_set_info","task_suspend","task_resume","task_get_special_port",
+  "task_set_special_port","thread_create","thread_create_running","task_set_exception_ports",
+  "task_get_exception_ports","task_swap_exception_ports","lock_set_create","lock_set_destroy",
+  "semaphore_create","semaphore_destroy","task_policy_set","task_policy_get","task_sample",
+  "task_policy","task_set_emulation","task_get_emulation_vector","task_set_emulation_vector",
+  "task_set_ras_pc","task_zone_info","task_assign","task_assign_default","task_get_assignment",
+  "task_set_policy","task_get_state","task_set_state","task_set_phys_footprint_limit",
+  "task_suspend2","task_resume2","task_purgable_info","task_get_mach_voucher",
+  "task_set_mach_voucher","task_swap_mach_voucher","task_generate_corpse","task_map_corpse_info",
+  "task_register_dyld_image_infos","task_unregister_dyld_image_infos","task_get_dyld_image_infos",
+  "task_register_dyld_shared_cache_image_info","task_register_dyld_set_dyld_state",
+  "task_register_dyld_get_process_state","task_map_corpse_info_64","task_inspect",
+  "task_get_exc_guard_behavior","task_set_exc_guard_behavior",nullptr,"mach_task_is_self",
+  "task_dyld_process_info_notify_register","task_create_identity_token",
+  "task_identity_token_get_task_port","task_dyld_process_info_notify_deregister",
+  "task_get_exception_ports_info",
+};
+const char* const kMig_thread_act[] = { // base 3600
+  "thread_terminate","act_get_state","act_set_state","thread_get_state","thread_set_state",
+  "thread_suspend","thread_resume","thread_abort","thread_abort_safely","thread_depress_abort",
+  "thread_get_special_port","thread_set_special_port","thread_info","thread_set_exception_ports",
+  "thread_get_exception_ports","thread_swap_exception_ports","thread_policy","thread_policy_set",
+  "thread_policy_get","thread_sample","etap_trace_thread","thread_assign","thread_assign_default",
+  "thread_get_assignment","thread_set_policy","thread_get_mach_voucher","thread_set_mach_voucher",
+  "thread_swap_mach_voucher","thread_convert_thread_state",
+};
+const char* const kMig_vm_map[] = { // base 3800
+  "vm_region","vm_allocate","vm_deallocate","vm_protect","vm_inherit","vm_read","vm_read_list",
+  "vm_write","vm_copy","vm_read_overwrite","vm_msync","vm_behavior_set","vm_map",
+  "vm_machine_attribute","vm_remap","task_wire","mach_make_memory_entry","vm_map_page_query",
+  "mach_vm_region_info","vm_mapped_pages_info",nullptr,"vm_region_recurse","vm_region_recurse_64",
+  "mach_vm_region_info_64","vm_region_64","mach_make_memory_entry_64","vm_map_64",
+};
+const char* const kMig_mach_vm[] = { // base 4800
+  "mach_vm_allocate","mach_vm_deallocate","mach_vm_protect","mach_vm_inherit","mach_vm_read",
+  "mach_vm_read_list","mach_vm_write","mach_vm_copy","mach_vm_read_overwrite","mach_vm_msync",
+  "mach_vm_behavior_set","mach_vm_map","mach_vm_machine_attribute","mach_vm_remap",
+  "mach_vm_page_query","mach_vm_region_recurse","mach_vm_region","mach_make_memory_entry",
+  "mach_vm_purgable_control","mach_vm_page_info","mach_vm_page_range_query","mach_vm_remap_new",
+};
+
+const MigSubsystem kMigSubsystems[] = {
+  {200,  "mach_host",  kMig_mach_host,  sizeof(kMig_mach_host)/sizeof(char*)},
+  {400,  "host_priv",  kMig_host_priv,  sizeof(kMig_host_priv)/sizeof(char*)},
+  {2401, "exc",        kMig_exc,        sizeof(kMig_exc)/sizeof(char*)},
+  {2405, "mach_exc",   kMig_mach_exc,   sizeof(kMig_mach_exc)/sizeof(char*)},
+  {3200, "mach_port",  kMig_mach_port,  sizeof(kMig_mach_port)/sizeof(char*)},
+  {3400, "task",       kMig_task,       sizeof(kMig_task)/sizeof(char*)},
+  {3600, "thread_act", kMig_thread_act, sizeof(kMig_thread_act)/sizeof(char*)},
+  {3800, "vm_map",     kMig_vm_map,     sizeof(kMig_vm_map)/sizeof(char*)},
+  {4800, "mach_vm",    kMig_mach_vm,    sizeof(kMig_mach_vm)/sizeof(char*)},
+};
+} // namespace
+
+std::string migMsgName(uint32_t id) {
+  uint32_t req = id;
+  bool reply = false;
+  for (const auto& s : kMigSubsystems) {        // 応答は要求 id+100
+    if (id >= s.base + 100 && id < s.base + 100 + s.count) { req = id - 100; reply = true; break; }
+  }
+  for (const auto& s : kMigSubsystems) {
+    if (req >= s.base && req < s.base + s.count) {
+      const char* nm = s.routines[req - s.base];
+      std::string out = nm ? std::string(nm) : (std::string(s.name) + "+" + std::to_string(req - s.base));
+      if (reply) out += " (reply)";
+      return out;
+    }
+  }
+  return "";
+}
+
 } // namespace syscall_tables
 } // namespace ta2

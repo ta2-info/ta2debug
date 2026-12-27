@@ -209,6 +209,36 @@ public:
   }
   uint64_t objcIsaMask() const override { return 0x00007ffffffffff8ULL; }
 
+  const char* threadStateFlavorName(uint32_t f) const override {
+    switch (f) {
+      case 0:  return "THREAD_STATE_FLAVOR_LIST";
+      case 1:  return "x86_THREAD_STATE32";
+      case 2:  return "x86_FLOAT_STATE32";
+      case 3:  return "x86_EXCEPTION_STATE32";
+      case 4:  return "x86_THREAD_STATE64";
+      case 5:  return "x86_FLOAT_STATE64";
+      case 6:  return "x86_EXCEPTION_STATE64";
+      case 7:  return "x86_THREAD_STATE";
+      case 8:  return "x86_FLOAT_STATE";
+      case 9:  return "x86_EXCEPTION_STATE";
+      case 10: return "x86_DEBUG_STATE32";
+      case 11: return "x86_DEBUG_STATE64";
+      case 12: return "x86_DEBUG_STATE";
+      case 13: return "THREAD_STATE_NONE";
+      case 16: return "x86_AVX_STATE32";
+      case 17: return "x86_AVX_STATE64";
+      case 18: return "x86_AVX_STATE";
+      case 19: return "x86_AVX512_STATE32";
+      case 20: return "x86_AVX512_STATE64";
+      case 21: return "x86_AVX512_STATE";
+      case 22: return "x86_PAGEIN_STATE";
+      case 23: return "x86_THREAD_FULL_STATE64";
+      case 24: return "x86_INSTRUCTION_STATE";
+      case 25: return "x86_LAST_BRANCH_STATE";
+      default: return nullptr;
+    }
+  }
+
   std::vector<RegValue> registers(const void* ts) const override {
     auto* s = const_cast<x86_thread_state64_t*>(cst(ts));
     std::vector<RegValue> out;
