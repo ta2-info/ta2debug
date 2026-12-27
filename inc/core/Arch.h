@@ -118,6 +118,10 @@ public:
   // 外れても Class シンボルに一致しなければ素の値表示に落ちるだけ）。
   virtual uint64_t objcIsaMask() const = 0;
 
+  // thread_state_flavor_t（thread_get_state/thread_set_state 等の flavor）を名前へ。
+  // arch 依存（x86_DEBUG_STATE64 と ARM_DEBUG_STATE64 で数値が別）。未知は nullptr。
+  virtual const char* threadStateFlavorName(uint32_t flavor) const = 0;
+
   // --- レジスタ一覧（表示）と名前引き（式・setreg） ---
   virtual std::vector<RegValue> registers(const void* threadState) const = 0;
   virtual bool readRegisterByName(const void* threadState, const std::string& name, uint64_t& out) const = 0;
