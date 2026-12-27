@@ -3085,14 +3085,6 @@ void runCommand(const std::string& line) {
                                                : "OFF（端末でドラッグ選択・コピー可。:mouse on で再開）");
   } else if (cmd == "dr") {
     if (g_state != UiState::Stopped) { g_message = "dr は停止中のみ参照できます"; return; }
-    std::string a = trimStr(arg);
-    if (a == "clear" || a == "reset" || a == "0") { // カレントスレッドのデバッグレジスタを一時的に全ゼロ
-      if (g_session.tempClearDebugRegs())
-        g_message = "デバッグレジスタを一時的に全ゼロにしました（カレントスレッドのみ。次の c/s/n で復活）";
-      else
-        g_message = "HW ブレイク/ウォッチが無い（または停止中でない）ため何もしません";
-      return;
-    }
     std::vector<uint8_t> ds(g_session.arch().debugStateCount() * sizeof(natural_t), 0);
     if (!g_session.target().getDebugState(g_session.stopThread(), ds.data())) { g_message = "デバッグレジスタを取得できない"; return; }
     auto drs = g_session.arch().debugRegisters(ds.data());
@@ -3165,7 +3157,6 @@ void runCommand(const std::string& line) {
       "  :reg [名前]                レジスタ一覧／1 本（停止中）",
       "  :reg xmm[N] / vN           ベクタ/浮動小数レジスタ（x86 xmm0-15 / arm64 v0-31、128bit）。float/double 解釈(f32×4/f64×2)も併記",
       "  :dr                        デバッグレジスタ（x86 dr0-7 / arm64 bvr/bcr/wvr/wcr）",
-      "  :dr clear                  カレントスレッドのデバッグレジスタを一時的に全ゼロ（次の c/s/n で復活。登録は消さない）",
       "  :p <式>  :p/x  :p/d         式の値を表示（10進+16進 / 16進 / 10進）",
       "  :intel / :atandt           逆アセンブルの記法を Intel / AT&T(既定) に切替（x86）",
       "  :baseoff / :baseon         逆アセンブルのアドレスを イメージ先頭相対 / 実アドレス(既定) で表示",
