@@ -1642,11 +1642,13 @@ std::string Session::syscallAtStop() {
   auto machHeader = [&](uint64_t p) -> std::string {
     char hx[24]; snprintf(hx, sizeof(hx), "0x%llx", (unsigned long long)p);
     if (!p) return "NULL";
+    std::string ptr = hx;                                 // バッファポインタ＋推定解釈（$rbp±/sym 等）
+    { std::string ip = describePtr(p); if (!ip.empty()) ptr += " (" + ip + ")"; }
     uint64_t opt = a.syscallArgReg(stopState_.data(), 1); // mach_msg*_trap の option は arg1
     if (!(opt & MACH_SEND_MSG))                            // 純粋受信: このバッファは復路で充填される
-      return std::string(hx) + " (受信バッファ: 返り時に充填)";
+      return ptr + " (受信バッファ: 返り時に充填)";
     uint32_t h[6] = {}; // bits,size,remote,local,voucher,id
-    if (!target_.readMemory(p, h, sizeof(h))) return hx;
+    if (!target_.readMemory(p, h, sizeof(h))) return ptr;
     // msgh_id を MIG ルーチン名へ（例 id=3603=thread_get_state）。
     std::string idstr = std::to_string((int)h[5]);
     std::string rtn = migMsgName(h[5]);
@@ -1671,7 +1673,7 @@ std::string Session::syscallAtStop() {
     }
     // 行が長く末尾の flavor が画面外に切れるため、msgh_size・ポート(rport/lport)・
     // disposition(remote/local) は省略し、id と flavor だけを簡潔に出す。
-    std::string out = std::string(hx) + " {id=" + idstr + flavorStr + "}";
+    std::string out = ptr + " {id=" + idstr + flavorStr + "}";
 
     // COMPLEX: ヘッダ(24B)直後の body(descriptor_count) とディスクリプタ列を解析（64bit ユーザ ABI）。
     if (h[0] & MACH_MSGH_BITS_COMPLEX) {
@@ -1732,7 +1734,9 @@ std::string Session::syscallAtStop() {
       case 'r': return decPortRight(v);           // Mach ポート権利
       case 'm': return decMsgType(v);             // メッセージ型 disposition
       case 'v': return decVmFlags(v);             // VM フラグ
-      default:  snprintf(hex, sizeof(hex), "0x%llx", (unsigned long long)v); return hex; // x / p
+      case 'p': { snprintf(hex, sizeof(hex), "0x%llx", (unsigned long long)v); // ポインタ: 推定解釈を併記
+                  std::string ip = describePtr(v); return std::string(hex) + (ip.empty() ? "" : " (" + ip + ")"); }
+      default:  snprintf(hex, sizeof(hex), "0x%llx", (unsigned long long)v); return hex; // x（ポート/フラグ等は生）
     }
   };
   auto formatArgs = [&](const char* sig) -> std::string {
@@ -1833,6 +1837,34 @@ const StrApi kStrApis[] = {
   {"strncat_chk",  (1u<<0)|(1u<<1), 0, 1u<<2},
 };
 } // namespace
+
+// アドレスを推定解釈して "$rbp-0x20" / "<sym>+0x10" / "current+0x1234" / "<image>+0xNN" を返す。
+// 現フレーム内（fp/sp の ±128KB）→ レジスタ相対、シンボルに当たればシンボル相対、PC と同じ
+// イメージ内（シンボル無し）→ current 相対、別イメージ → イメージ名相対。どれにも当たらなければ
+// 空（＝呼び出し側は生アドレス表示のまま）。ヒープや小さな整数は空になる。
+std::string Session::describePtr(uint64_t addr) {
+  if (!addr || !stopped_.load() || !target_.isAttached()) return std::string();
+  Arch& a = target_.arch();
+  uint64_t fpv = a.fp(stopState_.data());
+  uint64_t spv = a.sp(stopState_.data());
+  uint64_t pcv = a.pc(stopState_.data());
+  bool isArm = std::string(a.name()) == "arm64";
+  auto off = [](int64_t d) -> std::string {
+    char b[32]; snprintf(b, sizeof(b), "%s0x%llx", d < 0 ? "-" : "+", (unsigned long long)(d < 0 ? -d : d)); return b;
+  };
+  const int64_t WIN = 0x20000;                      // 128KB: この範囲ならフレーム内とみなす
+  if (fpv) { int64_t d = (int64_t)(addr - fpv); if (d <= WIN && d >= -WIN) return std::string("$") + (isArm ? "x29" : "rbp") + off(d); }
+  if (spv) { int64_t d = (int64_t)(addr - spv); if (d <= WIN && d >= -WIN) return std::string("$") + (isArm ? "sp" : "rsp") + off(d); }
+  const Image* img = images_.byAddress(addr);
+  if (img) {
+    std::string s = symbolName(addr);
+    if (!s.empty() && s != img->name) return s;     // 実シンボル（関数/データ）に当たった
+    int64_t o = (int64_t)(addr - img->loadAddr);    // シンボル無し → イメージ基準
+    const Image* pcImg = images_.byAddress(pcv);
+    return (img == pcImg ? std::string("current") : img->name) + off(o);
+  }
+  return std::string();                             // ヒープ等は未解釈（生アドレス）
+}
 
 std::string Session::describeCallArgs(uint64_t target) {
   if (!stopped_.load() || !target_.isAttached() || target == 0) return std::string();
@@ -1982,35 +2014,6 @@ std::string Session::describeCallArgs(uint64_t target) {
     if (v == (uint64_t)(intptr_t)RTLD_MAIN_ONLY) return "RTLD_MAIN_ONLY";
 #endif
     return nullptr;
-  };
-
-  // ポインタ引数の推定解釈。生アドレスの代わりに、現フレーム内なら $rbp±/$rsp+、
-  // シンボルに当たれば <sym>+off、PC と同じイメージ内なら current+off、別イメージなら
-  // <image>+off を返す。どれにも当たらなければ空（＝生アドレスのまま）。memcpy 等のアドレス引数向け。
-  uint64_t curPc = a.pc(stopState_.data());
-  uint64_t fpv   = a.fp(stopState_.data());
-  uint64_t spv   = a.sp(stopState_.data());
-  bool isArm = std::string(a.name()) == "arm64";
-  const char* fpName = isArm ? "x29" : "rbp";
-  const char* spName = isArm ? "sp"  : "rsp";
-  const Image* pcImg = images_.byAddress(curPc);
-  auto hexoff = [](int64_t d) -> std::string {
-    char b[32]; snprintf(b, sizeof(b), "%s0x%llx", d < 0 ? "-" : "+",
-                         (unsigned long long)(d < 0 ? -d : d)); return b;
-  };
-  auto describePtr = [&](uint64_t v) -> std::string {
-    if (!v) return std::string();
-    const int64_t WIN = 0x20000;                        // 128KB: この範囲ならフレーム内とみなす
-    if (fpv) { int64_t d = (int64_t)(v - fpv); if (d <= WIN && d >= -WIN) return std::string("$") + fpName + hexoff(d); }
-    if (spv) { int64_t d = (int64_t)(v - spv); if (d <= WIN && d >= -WIN) return std::string("$") + spName + hexoff(d); }
-    const Image* img = images_.byAddress(v);
-    if (img) {
-      std::string s = symbolName(v);
-      if (!s.empty() && s != img->name) return s;       // 実シンボル（関数/データ）に当たった
-      int64_t off = (int64_t)(v - img->loadAddr);       // シンボル無し → イメージ基準
-      return (img == pcImg ? std::string("current") : img->name) + hexoff(off);
-    }
-    return std::string();                               // ヒープ等は未解釈（生アドレス）
   };
 
   // 注目する引数の最上位ビットまで並べる。文字列=中身／ハンドル=定数名／サイズ=10進／値=10進(+可読文字)／他=hex。
