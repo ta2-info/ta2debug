@@ -12,7 +12,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <functional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -57,6 +59,11 @@ int g_cmdCursor = 0; // コマンド入力行の挿入位置（g_cmdline 内の�
 std::string g_message; // 最下行の通知
 
 bool g_interactive = true; // TUI か（false=バッチ。イベントループが無いのでジョブは同期実行）
+
+// dylib ロード時に <イメージのフルパス>.ta2cmd を自動適用するか（既定 ON。--no-autocmd / :autocmd off で無効）。
+bool g_autocmd = true;
+std::set<std::string> g_autocmdSeen;   // 適用済みイメージ（UUID hex。無ければパス）。二重適用を防ぐ
+bool g_autocmdRunning = false;         // 再入防止（.ta2cmd 内コマンドが再評価を誘発しても無限ループしない）
 
 // バッチ: 対象が意図せず終了/クラッシュしたときにスクリプトを打ち切るか（既定は打ち切らない）。
 // onexit コマンド（スクリプト内）または CLI の --stop-on-exit で true にする。
@@ -752,7 +759,7 @@ void doAttach(pid_t pid) {
   if (g_session.attach(pid, err)) {
     g_state = UiState::Running;
     g_message = "attached pid " + std::to_string(pid);
-    g_pendingName.clear(); g_pendingImgCount = 0; // 新しいセッション: 前の対象の予約は持ち越さない
+    g_pendingName.clear(); g_pendingImgCount = 0; g_autocmdSeen.clear(); // 新しいセッション: 前の対象の予約は持ち越さない
   } else {
     g_message = "attach 失敗: " + err;
   }
@@ -811,7 +818,7 @@ int applyPendingBreakpoints() {
 // エントリ時点で未ロードのイメージ（dlopen で後から読む分）は g_pendingBp へ回し、以降の停止で張り直す。
 int restoreBreakpoints() {
   g_pendingBp.clear();
-  g_pendingName.clear(); g_pendingImgCount = 0; // fresh :run: 前セッションの予約は持ち越さない
+  g_pendingName.clear(); g_pendingImgCount = 0; g_autocmdSeen.clear(); // fresh :run: 前セッションの予約は持ち越さない
   g_session.refreshImages();
   const Image* mainImg = g_session.images().mainExecutable();
   if (!mainImg) return -1;
@@ -3052,6 +3059,13 @@ void runCommand(const std::string& line) {
   } else if (cmd == "baseoff" || cmd == "baseon") {
     g_baseRelative = (cmd == "baseoff"); // baseoff=イメージ先頭からの相対値 / baseon=実アドレス(既定)
     g_message = std::string("逆アセンブルのアドレス表示: ") + (g_baseRelative ? "イメージ先頭からの相対値" : "実アドレス");
+  } else if (cmd == "autocmd") {
+    // dylib ロード時の <path>.ta2cmd 自動適用の ON/OFF 切替・状態表示。
+    std::string a = trimStr(arg);
+    if (a == "on")       g_autocmd = true;
+    else if (a == "off") g_autocmd = false;
+    else if (!a.empty()) { g_message = "使い方: autocmd [on|off]（省略で状態表示）"; return; }
+    g_message = std::string("dylib ロード時の <path>.ta2cmd 自動適用: ") + (g_autocmd ? "ON" : "OFF");
   } else if (cmd == "anchor") {
     // アドレス表示のアンカーを設定。以降、絶対アドレスは「<式>±0xNN」で表示（生アドレスは置換）。
     // 式はシンボル/注釈名/$reg/数値など。停止ごとに再評価（$rdi 等は追従）。解除は anchor -、現在値は anchor。
@@ -3160,6 +3174,7 @@ void runCommand(const std::string& line) {
       "  :p <式>  :p/x  :p/d         式の値を表示（10進+16進 / 16進 / 10進）",
       "  :intel / :atandt           逆アセンブルの記法を Intel / AT&T(既定) に切替（x86）",
       "  :baseoff / :baseon         逆アセンブルのアドレスを イメージ先頭相対 / 実アドレス(既定) で表示",
+      "  :autocmd [on|off]          dylib ロード時の <パス>.ta2cmd 自動適用を切替（既定 ON。起動時 --no-autocmd で OFF）",
       "  :anchor <式> / :anchor -   アドレス表示のアンカー設定/解除。設定中は絶対アドレスを <式>±0xNN で表示（例 anchor $rdi / anchor main）。停止ごとに再評価",
       "  :mouse [on|off]            マウス操作の ON/OFF（省略でトグル）。ON=クリック/ドラッグ選択コピー、OFF=端末側の選択に戻す",
       "  :dis [<式>]                逆アセンブル画面をそのアドレスへ移動（省略で現在 PC へ。以降 ↑↓/Ctrl+F）",
@@ -3242,7 +3257,7 @@ void runCommand(const std::string& line) {
 // コマンド名の TAB 補完（最初の語のみ。引数部では何もしない）。
 void completeCommand() {
   if (g_cmdline.find(' ') != std::string::npos) return;
-  static const char* CMDS[] = {"attach", "detach", "run", "runroot", "runasroot", "launch", "restart", "rerun", "auto", "sym", "what", "whatis", "fnsize", "funcsize", "fsize", "quit", "p", "setmem", "memset", "wf", "rf", "intel", "atandt", "baseoff", "baseon", "anchor", "nz", "nonzero", "dr", "dis", "libs", "syms", "uselib", "b", "bh", "tb", "tbh", "bl", "be", "bedit", "bd", "bt",
+  static const char* CMDS[] = {"attach", "detach", "run", "runroot", "runasroot", "launch", "restart", "rerun", "auto", "sym", "what", "whatis", "fnsize", "funcsize", "fsize", "quit", "p", "setmem", "memset", "wf", "rf", "intel", "atandt", "baseoff", "baseon", "autocmd", "anchor", "nz", "nonzero", "dr", "dis", "libs", "syms", "uselib", "b", "bh", "tb", "tbh", "bl", "be", "bedit", "bd", "bt",
                                "w", "reg", "x", "map", "img", "seg", "help", "ann", "memo", "unann", "anns", "struct", "types", "scwatch", "scstop", "mouse"};
   std::vector<std::string> cands;
   for (const char* c : CMDS)
@@ -3769,6 +3784,37 @@ void onKey(int c) {
 // 停止イベントの共通処理（TUI メインループ・バッチの両方から呼ぶ）。
 // auto 継続中なら自動で踏み続け、停止が確定したら状態とメッセージ（クラッシュ理由 / syscall 注記）を整える。
 // 返り値: true=停止確定（呼び出し側が描画／出力する）, false=auto で自動継続した（まだ Running、次の停止を待つ）。
+// ---- dylib ロード時の自動コマンド適用（命名規約: <イメージのフルパス>.ta2cmd） ----
+// dylib（やメイン実行ファイル）がロードされた直後、同じパスに ".ta2cmd" を足したテキストファイルが
+// あれば、その各行を 1 行 1 コマンドとしてバッチ実行する（空行・# コメントは無視。= -s スクリプトと同じ扱い）。
+// 既定で自動（g_autocmd）。--no-autocmd / :autocmd off で無効化できる（宣言は冒頭の g_autocmd 群）。
+
+// 現在ロード済みのイメージを走査し、未処理のものに <path>.ta2cmd があれば適用する。
+// 適用件数などの短い注記を g_message に足す。isAttached かつ g_autocmd のときだけ働く。
+void applyImageLoadCommands() {
+  if (!g_autocmd || g_autocmdRunning || !g_session.isAttached()) return;
+  g_autocmdRunning = true;
+  for (const auto& im : g_session.images().images()) {
+    std::string uid = uuidHexOf(im);
+    if (uid.empty()) uid = im.path;                    // UUID 無しはパスで代替
+    if (!g_autocmdSeen.insert(uid).second) continue;   // 既に処理済み
+    std::string cmdfile = im.path + ".ta2cmd";
+    std::ifstream f(cmdfile);
+    if (!f) continue;                                  // 規約ファイルが無い＝何もしない
+    int ran = 0; std::string ln;
+    while (std::getline(f, ln)) {
+      std::string t = trimStr(ln);
+      if (t.empty() || t[0] == '#') continue;          // 空行・コメントは飛ばす
+      runCommand(t);
+      ran++;
+    }
+    std::string base = cmdfile.substr(cmdfile.find_last_of('/') + 1);
+    std::string note = base + ": " + std::to_string(ran) + " 行適用";
+    g_message += (g_message.empty() ? "" : "  ／ ") + note;
+  }
+  g_autocmdRunning = false;
+}
+
 bool onStoppedEvent() {
   // 新スレッド生成の内部停止（_pthread_start フック命中）。画面には出さず、HW ブレイクを全スレッド
   // （生成直後の新スレッドを含む）へ貼り直してから即 cont する。デバッグレジスタはスレッド単位なので、
@@ -3778,12 +3824,27 @@ bool onStoppedEvent() {
     g_session.cont();
     return false; // ユーザ停止ではない（呼び出し側は描画せず次の停止を待つ）
   }
+  // dlopen 等でイメージが増減した内部停止。画面に出さず（止まって見せず）、イメージを更新し、
+  // 新規ロードの保留/予約ブレイクを張り、<path>.ta2cmd を適用してから即 cont する。ロード直後＝
+  // そのコードを実行する前に張る/適用するので初回呼び出しも捕まえる。TUI/バッチ共通の内部停止処理。
+  if (g_session.stopIsImageLoad()) {
+    g_session.refreshImages();
+    applyPendingBreakpoints();
+    applyPendingNameBreakpoints();
+    g_state = UiState::Stopped;   // 対象は内部停止中。.ta2cmd が停止前提のコマンドでも動くように
+    applyImageLoadCommands();
+    g_session.cont();
+    g_state = UiState::Running;
+    return false; // ユーザ停止ではない
+  }
   g_session.refreshImages();
   g_session.refreshAnnotations(); // ユーザ注釈を（外部編集を含め）読み直し、停止表示・BT に反映（条件2）
   refreshAnchor();                // アンカー式を再評価（$rdi 等のレジスタ参照を今停止の値へ追従）
   g_session.refineSyscallStopThread(); // syscall 停止キャッチポイントなら発火スレッドを確定（複数スレッド対応）
   g_session.warmSymbols(); // 初回停止でイメージが揃ったら裏でシンボルを先読み（idempotent）
-  if (g_interactive) g_session.ensureDyldNotifier(); // dlopen 追従フックを設置（冪等。dyld 初期化後＝この停止で有効）
+  // dlopen 追従フックを設置（冪等。dyld 初期化後＝この停止で有効）。TUI は常に、バッチでも自動コマンド
+  // （g_autocmd）が有効なら設置＝dylib ロード直後に .ta2cmd をそのコード実行前に適用できる。
+  if (g_interactive || g_autocmd) g_session.ensureDyldNotifier();
   if (g_autoMask) {
     uint64_t pc = g_session.stopPc();
     bool crash = g_session.stopException() != 0;
@@ -3852,6 +3913,8 @@ bool onStoppedEvent() {
   // 名前で予約したブレイク（未ロードのライブラリのシンボル）も、イメージが増えたこの停止で張れたら張る。
   int pname = applyPendingNameBreakpoints();
   if (pname > 0) g_message += std::string(g_message.empty() ? "" : "  ／ ") + "予約ブレイク " + std::to_string(pname) + " 件をロードで設定";
+  // 直近ロードされたイメージの <path>.ta2cmd を適用（バッチの確定停止・内部停止を使わない経路の保険）。
+  applyImageLoadCommands();
   return true;
 }
 
@@ -4159,6 +4222,8 @@ void printUsage() {
     "                                            （既定は sudo 実行時に呼び出しユーザへ降格）\n"
     "  --stop-on-exit (--onexit-stop)            対象が意図せず終了/クラッシュしたらスクリプトを打ち切る\n"
     "                                            （既定は打ち切らず続行。スクリプト内 onexit stop と同じ）\n"
+    "  --no-autocmd                              dylib ロード時の <パス>.ta2cmd 自動適用を無効化\n"
+    "                                            （既定は自動 ON。実行中は :autocmd on|off で切替）\n"
     "  --timeout <秒> (-t <秒>)                  スクリプト全体の実行時間上限。超過したら対象を強制停止して\n"
     "                                            位置を報告し打ち切る（終了コード 124）。意図しない無限ループの安全弁\n"
     "                                            （スクリプト内 timeout <秒> と同じ。小数可）\n"
@@ -4187,6 +4252,7 @@ int main(int argc, char** argv) {
     else if (a == "-s" || a == "--source") { if (i + 1 < argc) { scriptPath = argv[++i]; haveScript = true; } }
     else if (a == "--root-child" || a == "--keep-root") keepRootChild = true; // 子を降格しない
     else if (a == "--stop-on-exit" || a == "--onexit-stop") g_batchStopOnExit = true; // バッチ: 対象の終了/クラッシュで打ち切る
+    else if (a == "--no-autocmd") g_autocmd = false; // dylib ロード時の <path>.ta2cmd 自動適用を無効化
     else if (a == "--timeout" || a == "-t") { // バッチ: スクリプト全体の実行時間上限（秒）。意図しない無限ループの安全弁
       if (i + 1 < argc) { double sec = strtod(argv[++i], nullptr); if (sec > 0) g_batchTimeoutMs = (long)(sec * 1000.0 + 0.5); }
     }
@@ -4317,15 +4383,7 @@ int main(int argc, char** argv) {
       render();
     }
     else if (e.kind == Event::Stopped) {
-      if (g_session.stopIsImageLoad()) {
-        // dlopen 等でイメージが増減した内部停止。画面には出さず（止まって見せず）、イメージ一覧を
-        // 更新して、新しく載ったイメージの保留ブレイクを装着してから即 cont する。芋づる式の
-        // ロードでも見える停止は 0 回。ロード直後＝そのコードを実行する前に張るので初回呼び出しも捕まえる。
-        g_session.refreshImages();
-        applyPendingBreakpoints();
-        applyPendingNameBreakpoints(); // 未ロードだったライブラリのシンボル予約を、載った瞬間に張る
-        g_session.cont();
-      } else if (onStoppedEvent()) { // auto 継続中（false）は描画せず次の停止を待つ
+      if (onStoppedEvent()) { // 内部停止（イメージロード/新スレッド）や auto 継続中は false＝描画せず次の停止を待つ
         if (g_resumeReserved) { // 予約待ちの間に別の確定停止（non-stop の別スレッド等）→ 走らせず様子を見せる
           g_resumeReserved = false;
           g_message += (g_message.empty() ? "" : "  ") + std::string("(c 予約は新たな停止で取消)");
