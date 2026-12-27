@@ -31,20 +31,22 @@ std::string Annotations::uuidHex(const Image& img) {
   return std::string(hex, 32);
 }
 
-// ~/Library/Application Support/ta2debug/annotations （親ごと作成）。
-// Caches ではなく Application Support＝「消さないユーザデータ」の場所に置く。
-std::string Annotations::dir() {
+// ~/Library/Application Support/ta2debug/<sub> （親ごと作成）。HOME 不明なら空。
+// Caches ではなく Application Support＝「消さないユーザデータ」の場所に置く。sudo 時はユーザ所有へ。
+static std::string ta2SubDir(const char* sub) {
   const char* home = getenv("HOME");
   if (!home || !*home) return "";
   std::string a = std::string(home) + "/Library/Application Support";
   mkdir(a.c_str(), 0755); // 既存なら EEXIST（無視）
   std::string b = a + "/ta2debug";
   mkdir(b.c_str(), 0755);
-  std::string c = b + "/annotations";
+  std::string c = b + "/" + sub;
   mkdir(c.c_str(), 0755);
   chownToInvoker(b); chownToInvoker(c); // sudo 実行時はユーザ所有へ（手編集できるように）
   return c;
 }
+
+std::string Annotations::dir() { return ta2SubDir("annotations"); }
 
 std::string Annotations::pathFor(const Image& img) {
   std::string u = uuidHex(img);
@@ -52,6 +54,14 @@ std::string Annotations::pathFor(const Image& img) {
   std::string d = dir();
   if (d.empty()) return "";
   return d + "/" + u + ".t2a";
+}
+
+std::string Annotations::commandPathFor(const Image& img) {
+  std::string u = uuidHex(img);
+  if (u.empty()) return "";
+  std::string d = ta2SubDir("commands");
+  if (d.empty()) return "";
+  return d + "/" + u + ".ta2cmd";
 }
 
 // 1 行をパースして Annot を out へ。無効行は false（呼び出し側が無視）。TAB 区切り優先、
