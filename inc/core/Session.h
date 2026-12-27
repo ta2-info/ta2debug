@@ -158,6 +158,11 @@ public:
   // target は呼び出し側で解決済み（直値 call の飛び先、または間接 call の解決先）を渡す。
   std::string describeCallArgs(uint64_t target);
 
+  // アドレスの推定解釈（停止中のみ）。現フレーム内なら $rbp±/$rsp+、シンボルなら <sym>+off、
+  // PC と同じイメージ内なら current+off、別イメージなら <image>+off。どれにも当たらなければ空。
+  // describeCallArgs（memcpy 等の引数）や syscall 表示（mach_msg バッファ等）のアドレス併記に共用。
+  std::string describePtr(uint64_t addr);
+
   // 実行時アドレスのソース位置（dSYM の DWARF 行情報）。見つかれば true（out.text にソース行も）。
   bool sourceLineFor(uint64_t addr, SourceLoc& out);
 
