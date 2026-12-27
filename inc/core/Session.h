@@ -67,10 +67,6 @@ public:
   // HW ブレイクの変更後に呼ぶ。全スレッドのデバッグレジスタへ現在の HW ブレイク集合を反映する
   // （実行中なら一瞬 suspend する）。SW ブレイクはメモリ側なのでこの呼び出しは不要。
   void syncHwBreaks();
-  // 停止中スレッドのデバッグレジスタを「一時的に」全ゼロへ（カレントスレッドのみ・レジスタのみ）。
-  // ブレイク登録は消さないので、次に cont/step で再開する applyResume が writeHwToThreads で全部
-  // 復活させる（＝一時的なリセットに見せかける機能）。停止中・HW ブレイクがあるときだけ true。
-  bool tempClearDebugRegs();
   // 表示用: ブレイク命令バイトを元命令に見せる
   void maskBreakpoints(uint64_t base, uint8_t* buf, size_t len) { bps_.maskInto(base, buf, len); }
 
@@ -309,7 +305,6 @@ private:
   void clearTemps();                    // 追跡中の一時ブレイクを全部外して復帰（どの停止でも呼ぶ）
   bool isTempSoftAt(uint64_t addr) const; // addr に soft 一時ブレイクがあるか（命中判定用）
   std::set<int> hwRearmIds_;    // 次のトラップ後に反映を戻す HW ブレイク/ウォッチの id（またぎステップ中）
-  bool hwTempReset_ = false;    // :dr clear 後。次の applyResume で writeHwToThreads し全スレッドへ HW を復活させる
   int watchStepId_ = -1;        // arm64: ウォッチ命中後、再開時に 1 命令跨ぐべきウォッチの id（x86 は -1 のまま）
   int lastWatchId_ = -1;        // 直近の停止がウォッチ命中ならその id（表示用）
   exception_type_t stopExc_ = 0;// 直近の停止が例外由来ならその種別（0=通常のブレイク/ステップ停止）
