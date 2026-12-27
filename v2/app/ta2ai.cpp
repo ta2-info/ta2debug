@@ -144,6 +144,8 @@ private:
       }
       case UiAction::ShowVectorRegisters: emit(report_.vectorRegisters(dbg_.vectorRegisters(), a.text)); break;
       case UiAction::ShowDebugRegisters: emit(report_.debugRegisters(dbg_.debugRegisters())); break;
+      case UiAction::ClearDebugRegisters:
+        emit1(tr_.tr(Msg::of(dbg_.clearDebugRegisters() ? MsgId::UiDrCleared : MsgId::UiDrClearNoHw))); break;
       case UiAction::ShowSyscallWatch: emit(report_.syscallWatch(dbg_.syscallWatch())); break;
       case UiAction::ShowSyscallStop: emit(report_.syscallStop(dbg_.syscallWatch())); break;
       case UiAction::ShowSyscallNames: {

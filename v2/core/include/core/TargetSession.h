@@ -73,6 +73,9 @@ public:
 
   // HW ブレイクの変更後に呼ぶ（Stepper::syncHwBreaks へ委譲）。
   void syncHwBreaks() { stepper_.syncHwBreaks(); }
+  // 停止中スレッドのデバッグレジスタを一時的に全ゼロへ（カレントスレッドのみ・レジスタのみ。
+  // 次の cont/step で全復活）。停止中・HW ありのとき true。
+  bool tempClearDebugRegs() { return stepper_.tempClearDebugRegs(); }
   // 表示用: ブレイク命令バイトを元命令に見せる
   void maskBreakpoints(uint64_t base, uint8_t* buf, size_t len) { bps_.maskInto(base, buf, len); }
 

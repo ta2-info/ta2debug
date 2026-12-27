@@ -39,6 +39,7 @@ struct UiAction {
     ShowRegister,         // :reg <名前>（text = 名前。readRegister()）
     ShowVectorRegisters,  // :reg xmm[N] / vN / vec / fp（text = 1 本の名前。空なら全部）
     ShowDebugRegisters,   // :dr（debugRegisters()）
+    ClearDebugRegisters,  // :dr clear（clearDebugRegisters()。カレントスレッドのみ一時ゼロ）
     ShowImages,           // :img / :libs（images()）
     ShowSegments,         // :seg [名前]（text = イメージ名。segments()）
     ShowSymbols,          // :syms [ライブラリ] [絞込]（text / text2。symbols()）

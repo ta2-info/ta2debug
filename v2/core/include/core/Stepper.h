@@ -79,6 +79,10 @@ public:
   // HW ブレイクの変更後に呼ぶ。全スレッドのデバッグレジスタへ現在の HW ブレイク集合を反映する
   // （実行中なら一瞬 suspend する）。SW ブレイクはメモリ側なのでこの呼び出しは不要。
   void syncHwBreaks();
+  // 停止中スレッドのデバッグレジスタを「一時的に」全ゼロへ（カレントスレッドのみ・レジスタのみ）。
+  // ブレイク登録は消さないので、次の cont/step（applyResume 冒頭）で writeHwToThreads により
+  // 全スレッドへ復活する（＝一時的なリセットに見せかける）。停止中・HW ありのとき true。
+  bool tempClearDebugRegs();
 
   // ---- 停止状態の参照（sink 通知後、決定者が使う） ----
   bool stopped() const { return stopped_.load(); }
@@ -163,6 +167,7 @@ private:
   bool tempValid_ = false;      // stepOver / エントリ停止の一時ブレイク
   uint64_t tempAddr_ = 0;
   std::set<int> hwRearmIds_;    // 次のトラップ後に反映を戻す HW ブレイク/ウォッチの id（またぎステップ中）
+  bool hwTempReset_ = false;    // tempClearDebugRegs 後。次の applyResume で writeHwToThreads し全復活
   int watchStepId_ = -1;        // arm64: ウォッチ命中後、再開時に 1 命令跨ぐべきウォッチの id（x86 は -1 のまま）
   int lastWatchId_ = -1;        // 直近の停止がウォッチ命中ならその id（表示用）
   exception_type_t stopExc_ = 0;// 直近の停止が例外由来ならその種別（0=通常のブレイク/ステップ停止）

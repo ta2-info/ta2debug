@@ -371,6 +371,8 @@ TA2_MSG(UiVecArchUnsupported,     "ui.vec.arch_unsupported",       "このアー
 TA2_MSG(UiVecUnknown,             "ui.vec.unknown",                "不明なベクタレジスタ: {name}")
 TA2_MSG(UiDrTitle,                "ui.dr.title",                   "デバッグレジスタ")
 TA2_MSG(UiDrUnavailable,          "ui.dr.unavailable",             "デバッグレジスタを取得できない")
+TA2_MSG(UiDrCleared,              "ui.dr.cleared",                 "デバッグレジスタを一時的に全ゼロにしました（カレントスレッドのみ。次の c/s/n で復活）")
+TA2_MSG(UiDrClearNoHw,            "ui.dr.clear_no_hw",             "HW ブレイク/ウォッチが無いため何もしません")
 TA2_MSG(UiDrArchUnsupported,      "ui.dr.arch_unsupported",        "このアーキはデバッグレジスタ表示未対応")
 
 // --- 逆アセンブルのアドレス表示切替（:baseoff / :baseon） ---
