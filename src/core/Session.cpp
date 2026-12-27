@@ -1650,14 +1650,11 @@ std::string Session::syscallAtStop() {
     std::string idstr = std::to_string((int)h[5]);
     std::string rtn = migMsgName(h[5]);
     if (!rtn.empty()) idstr += "=" + rtn;
-    char buf[224];
-    snprintf(buf, sizeof(buf), "%s {id=%s msgh_size=%u %s rport=%s lport=%s}", hx, idstr.c_str(), h[1],
-             decMsghBits(h[0]).c_str(), decPortName(h[2]).c_str(), decPortName(h[3]).c_str());
-    std::string out = buf;
 
     // thread/act/task の get_state/set_state は本体先頭(NDR 8B の次)に flavor がある。
     // 単純メッセージ(非 COMPLEX)なので flavor は header(24)+NDR(8)=offset 32 の int。
     // flavor を x86_DEBUG_STATE64 等の名前へ解決（arch 依存）。
+    std::string flavorStr; // 先頭スペース込み " flavor=..."（無ければ空）
     if (!(h[0] & MACH_MSGH_BITS_COMPLEX) &&
         (rtn.size() >= 10 &&
          (rtn.compare(rtn.size()-10, 10, "_get_state") == 0 ||
@@ -1668,9 +1665,13 @@ std::string Session::syscallAtStop() {
         char fb[64];
         if (fn) snprintf(fb, sizeof(fb), " flavor=%s", fn);
         else    snprintf(fb, sizeof(fb), " flavor=%u", flavor);
-        out += fb;
+        flavorStr = fb;
       }
     }
+    // 行が長く末尾の flavor が画面外に切れるため、msgh_size とポート(rport/lport)は
+    // 省略し、id と flavor を前に出す（disposition の remote/local は残す）。
+    std::string out = std::string(hx) + " {id=" + idstr + flavorStr + " " +
+                      decMsghBits(h[0]) + "}";
 
     // COMPLEX: ヘッダ(24B)直後の body(descriptor_count) とディスクリプタ列を解析（64bit ユーザ ABI）。
     if (h[0] & MACH_MSGH_BITS_COMPLEX) {
