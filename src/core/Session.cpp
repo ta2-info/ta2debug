@@ -1125,7 +1125,8 @@ static std::string decVmFlags(uint64_t v) {
   return out.empty() ? std::string(hx) : out + " (" + hx + ")";
 }
 // mach_msg の msgh_bits を分解（remote/local の disposition と COMPLEX）。
-static std::string decMsghBits(uint32_t bits) {
+// 現在は表示簡素化のため未使用だが、将来の詳細表示用に残す。
+[[maybe_unused]] static std::string decMsghBits(uint32_t bits) {
   std::string s = "remote=" + decMsgType(MACH_MSGH_BITS_REMOTE(bits));
   uint32_t loc = MACH_MSGH_BITS_LOCAL(bits);
   if (loc) s += " local=" + decMsgType(loc);
@@ -1668,10 +1669,9 @@ std::string Session::syscallAtStop() {
         flavorStr = fb;
       }
     }
-    // 行が長く末尾の flavor が画面外に切れるため、msgh_size とポート(rport/lport)は
-    // 省略し、id と flavor を前に出す（disposition の remote/local は残す）。
-    std::string out = std::string(hx) + " {id=" + idstr + flavorStr + " " +
-                      decMsghBits(h[0]) + "}";
+    // 行が長く末尾の flavor が画面外に切れるため、msgh_size・ポート(rport/lport)・
+    // disposition(remote/local) は省略し、id と flavor だけを簡潔に出す。
+    std::string out = std::string(hx) + " {id=" + idstr + flavorStr + "}";
 
     // COMPLEX: ヘッダ(24B)直後の body(descriptor_count) とディスクリプタ列を解析（64bit ユーザ ABI）。
     if (h[0] & MACH_MSGH_BITS_COMPLEX) {
