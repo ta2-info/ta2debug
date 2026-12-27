@@ -124,6 +124,27 @@ public:
   }
   uint64_t objcIsaMask() const override { return 0x0000000ffffffff8ULL; }
 
+  const char* threadStateFlavorName(uint32_t f) const override {
+    switch (f) {
+      case 0:  return "THREAD_STATE_FLAVOR_LIST";
+      case 1:  return "ARM_THREAD_STATE";
+      case 2:  return "ARM_VFP_STATE";
+      case 3:  return "ARM_EXCEPTION_STATE";
+      case 4:  return "ARM_DEBUG_STATE";       // pre-armv8
+      case 5:  return "THREAD_STATE_NONE";
+      case 6:  return "ARM_THREAD_STATE64";
+      case 7:  return "ARM_EXCEPTION_STATE64";
+      case 9:  return "ARM_THREAD_STATE32";
+      case 14: return "ARM_DEBUG_STATE32";
+      case 15: return "ARM_DEBUG_STATE64";
+      case 16: return "ARM_NEON_STATE";
+      case 17: return "ARM_NEON_STATE64";
+      case 18: return "ARM_CPMU_STATE64";
+      case 27: return "ARM_PAGEIN_STATE";
+      default: return nullptr;
+    }
+  }
+
   std::vector<RegValue> registers(const void* ts) const override {
     auto* s = const_cast<arm_thread_state64_t*>(cst(ts));
     std::vector<RegValue> out;
