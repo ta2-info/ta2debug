@@ -15,6 +15,8 @@
 #include <sys/syscall.h>
 #include <sys/sysctl.h>
 #include <dlfcn.h>
+#include <libkern/OSByteOrder.h>
+#include <mach-o/fat.h>
 #include <mach/mach_vm.h>
 #include <mach/message.h>
 #include <mach/port.h>
@@ -2107,6 +2109,54 @@ void Session::clearHwHitOn(thread_act_t t) {
   if (!target_.getDebugState(t, ds.data())) return;
   arch().clearHwHitStatus(ds.data());
   target_.setDebugState(t, ds.data());
+}
+
+// __TEXT セグメントの内容をディスク上の Mach-O ファイルから読み直してメモリへ書き戻す（復元）。
+// fat バイナリは対象 arch のスライスを探してその先頭オフセットを fileoff に加える。
+size_t Session::restoreTextSegment(const Image& img, std::string& err) {
+  if (!target_.isAttached()) { err = "アタッチしていません"; return 0; }
+  const Segment* text = nullptr;
+  for (const auto& s : img.segments) if (s.name == "__TEXT") { text = &s; break; }
+  if (!text) { err = img.name + " に __TEXT セグメントがありません"; return 0; }
+  if (text->filesize == 0) { err = "__TEXT のファイルサイズが 0 です"; return 0; }
+
+  FILE* f = fopen(img.path.c_str(), "rb");
+  if (!f) { err = "ファイルを開けません: " + img.path; return 0; }
+
+  // fat(universal) バイナリなら、対象 arch のスライスの先頭オフセットを求める（thin なら 0）。
+  uint64_t sliceOff = 0;
+  uint32_t magic = 0;
+  if (fread(&magic, 1, 4, f) == 4 && (magic == FAT_MAGIC || magic == FAT_CIGAM ||
+                                      magic == FAT_MAGIC_64 || magic == FAT_CIGAM_64)) {
+    bool is64 = (magic == FAT_MAGIC_64 || magic == FAT_CIGAM_64);
+    uint32_t nfat = 0; (void)fread(&nfat, 1, 4, f); nfat = OSSwapBigToHostInt32(nfat);
+    cpu_type_t want = arch().cpuType();
+    bool found = false;
+    for (uint32_t i = 0; i < nfat && i < 64; i++) {
+      if (is64) {
+        struct fat_arch_64 fa = {};
+        if (fread(&fa, 1, sizeof(fa), f) != sizeof(fa)) break;
+        if ((cpu_type_t)OSSwapBigToHostInt32(fa.cputype) == want) { sliceOff = OSSwapBigToHostInt64(fa.offset); found = true; break; }
+      } else {
+        struct fat_arch fa = {};
+        if (fread(&fa, 1, sizeof(fa), f) != sizeof(fa)) break;
+        if ((cpu_type_t)OSSwapBigToHostInt32(fa.cputype) == want) { sliceOff = OSSwapBigToHostInt32(fa.offset); found = true; break; }
+      }
+    }
+    if (!found) { fclose(f); err = "fat バイナリに対象 arch のスライスが見つかりません"; return 0; }
+  }
+
+  std::vector<uint8_t> buf(text->filesize);
+  if (fseeko(f, (off_t)(sliceOff + text->fileoff), SEEK_SET) != 0 ||
+      fread(buf.data(), 1, buf.size(), f) != buf.size()) {
+    fclose(f); err = "ファイルから __TEXT を読めません"; return 0;
+  }
+  fclose(f);
+
+  uint64_t memAddr = text->vmaddr + img.slide; // 実行時アドレス（__TEXT は通常 loadAddr に一致）
+  if (!target_.writeMemory(memAddr, buf.data(), buf.size())) { err = "メモリへ書き戻せません（保護変更に失敗）"; return 0; }
+  bps_.reinstallSoftInRange(memAddr, buf.size()); // 上書きで消えたソフトブレイク(INT3)を張り直す
+  return buf.size();
 }
 
 // ウォッチ命中の判定。x86 は DR6 の発火ビットからスロットを得てウォッチを特定し、DR6 をクリアする。

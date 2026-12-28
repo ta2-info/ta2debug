@@ -2986,6 +2986,17 @@ void runCommand(const std::string& line) {
         } else g_message = "メモリへ書き込めない";
       }
     });
+  } else if (cmd == "restoretext" || cmd == "rtext") {
+    // __TEXT セグメントの内容をディスク上の実行ファイルから復元する。 restoretext [イメージ名]（省略=主実行ファイル）
+    if (!g_session.isAttached()) { g_message = "先に attach してください"; return; }
+    std::string a = trimStr(arg);
+    const Image* im = a.empty() ? g_session.images().mainExecutable() : g_session.images().byName(a);
+    if (!im) { g_message = a.empty() ? "主実行ファイルが見つかりません" : ("イメージが見つかりません: " + a); return; }
+    std::string eerr;
+    size_t n = g_session.restoreTextSegment(*im, eerr);
+    if (n == 0) { g_message = "__TEXT 復元に失敗: " + eerr; return; }
+    char m[192]; snprintf(m, sizeof(m), "%s の __TEXT を復元しました（%zu バイトをディスクのファイルから書き戻し）", im->name.c_str(), n);
+    g_message = m;
   } else if (cmd == "nz" || cmd == "nonzero") {
     // 範囲の 0 以外データ領域を列挙。 nz <開始>,<終了>[,<表示バイト数>]  /  nz <開始>,+<サイズ>[,<表示バイト数>]
     // 第2引数が '+' 始まりならサイズ、そうでなければ終了アドレス。第3引数=各領域で中身を何バイト見せるか
@@ -3224,6 +3235,7 @@ void runCommand(const std::string& line) {
       "  :memset <式>,<値>,<サイズ> 1 バイト値で埋める",
       "  :wf <式>,<サイズ>,<パス>   メモリをファイルへ書出",
       "  :rf <式>,<サイズ>,<パス>   ファイルをメモリへ",
+      "  :restoretext [イメージ名]  __TEXT セグメントをディスクの実行ファイルから復元（省略=主実行ファイル。自己書換/パッチを元に戻す）",
       "\x1b[36m― 例外（クラッシュ）検知 ―\x1b[0m",
       "  不正メモリ参照・不正命令・算術例外で対象が落ちると自動で停止し ⚠ を表示します。",
       "  停止後はレジスタ/メモリ/バックトレースを確認でき、c で対象を通常どおり終了させます。",
@@ -3261,7 +3273,7 @@ void runCommand(const std::string& line) {
 // コマンド名の TAB 補完（最初の語のみ。引数部では何もしない）。
 void completeCommand() {
   if (g_cmdline.find(' ') != std::string::npos) return;
-  static const char* CMDS[] = {"attach", "detach", "run", "runroot", "runasroot", "launch", "restart", "rerun", "auto", "sym", "what", "whatis", "fnsize", "funcsize", "fsize", "quit", "p", "setmem", "memset", "wf", "rf", "intel", "atandt", "baseoff", "baseon", "autocmd", "anchor", "nz", "nonzero", "dr", "dis", "libs", "syms", "uselib", "b", "bh", "tb", "tbh", "bl", "be", "bedit", "bd", "bt",
+  static const char* CMDS[] = {"attach", "detach", "run", "runroot", "runasroot", "launch", "restart", "rerun", "auto", "sym", "what", "whatis", "fnsize", "funcsize", "fsize", "quit", "p", "setmem", "memset", "wf", "rf", "restoretext", "rtext", "intel", "atandt", "baseoff", "baseon", "autocmd", "anchor", "nz", "nonzero", "dr", "dis", "libs", "syms", "uselib", "b", "bh", "tb", "tbh", "bl", "be", "bedit", "bd", "bt",
                                "w", "reg", "x", "map", "img", "seg", "help", "ann", "memo", "unann", "anns", "struct", "types", "scwatch", "scstop", "mouse"};
   std::vector<std::string> cands;
   for (const char* c : CMDS)
