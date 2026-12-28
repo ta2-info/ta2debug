@@ -23,6 +23,19 @@ bool Breakpoints::removeSoft(uint64_t addr) {
   return ok;
 }
 
+void Breakpoints::reinstallSoftInRange(uint64_t base, uint64_t len) {
+  if (!target_.isAttached()) return;
+  std::vector<uint8_t> bytes = target_.arch().softBreakBytes();
+  for (auto& kv : orig_) {
+    uint64_t a = kv.first;
+    if (a < base || a >= base + len) continue;             // 範囲外のソフトブレイクは触らない
+    std::vector<uint8_t> save(bytes.size());
+    if (!target_.readMemory(a, save.data(), save.size())) continue; // 復元後の原バイトを取り直す
+    kv.second = save;                                      // 新しい原バイト（復元したファイル内容）
+    target_.writeMemory(a, bytes.data(), bytes.size());    // INT3/BRK を張り直す
+  }
+}
+
 void Breakpoints::maskInto(uint64_t base, uint8_t* buf, size_t len) const {
   for (const auto& kv : orig_) {
     for (size_t i = 0; i < kv.second.size(); i++) {

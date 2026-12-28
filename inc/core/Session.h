@@ -70,6 +70,11 @@ public:
   // 表示用: ブレイク命令バイトを元命令に見せる
   void maskBreakpoints(uint64_t base, uint8_t* buf, size_t len) { bps_.maskInto(base, buf, len); }
 
+  // img の __TEXT セグメントの内容を、ディスク上の Mach-O ファイルから読み直してメモリへ書き戻す（復元）。
+  // 実行時の自己書き換え・setmem 等による __TEXT 改変を元に戻す。復元後、範囲内のソフトブレイクは
+  // 張り直して整合を保つ（アタッチ中のみ）。成功で復元バイト数、失敗で 0（err に理由）。
+  size_t restoreTextSegment(const Image& img, std::string& err);
+
   // 実行中にメインから呼ぶ（Ctrl+C 相当）。対象を凍結して停止状態にし、Stopped を通知する。
   // 例外で止まったのではないので、再開は resume 決定を待つ例外スレッドではなくこちら側で行う。
   void interrupt();
