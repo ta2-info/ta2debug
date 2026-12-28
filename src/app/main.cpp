@@ -3788,6 +3788,27 @@ void onKey(int c) {
 // 停止イベントの共通処理（TUI メインループ・バッチの両方から呼ぶ）。
 // auto 継続中なら自動で踏み続け、停止が確定したら状態とメッセージ（クラッシュ理由 / syscall 注記）を整える。
 // 返り値: true=停止確定（呼び出し側が描画／出力する）, false=auto で自動継続した（まだ Running、次の停止を待つ）。
+// スクリプト行（-s / -o / .ta2cmd 共通）の正規化。前後空白を除去し、行頭 '#'（＝行まるごと）と
+// 行末（インライン）'#' コメント（直前が空白のとき。ただし '#<数字>' と語中 # は残す）を落とし、
+// 先頭の ':' 綴りも許容する。実行すべきコマンドを返す。空行・コメントのみなら "" を返す＝スキップ。
+std::string normalizeScriptLine(const std::string& raw) {
+  size_t a = raw.find_first_not_of(" \t"); if (a == std::string::npos) return ""; // 空行
+  size_t b = raw.find_last_not_of(" \t");
+  std::string line = raw.substr(a, b - a + 1);
+  if (line[0] == '#') return "";                 // 行頭コメント（行まるごと）
+  for (size_t i = 1; i < line.size(); i++) {     // 行末（インライン）コメント
+    if (line[i] != '#') continue;
+    if (line[i - 1] != ' ' && line[i - 1] != '\t') continue;        // 直前が空白でなければ語中 # → 残す
+    if (i + 1 < line.size() && line[i + 1] >= '0' && line[i + 1] <= '9') continue; // #<数字> → 残す（bd #3 等）
+    size_t cut = line.find_last_not_of(" \t", i - 1);               // # 手前の空白も落とす
+    line = (cut == std::string::npos) ? std::string() : line.substr(0, cut + 1);
+    break;
+  }
+  if (line.empty()) return "";
+  if (line[0] == ':') line = line.substr(1);     // TUI と同じ ':' 綴りも許容
+  return line;
+}
+
 // ---- dylib ロード時の自動コマンド適用（命名規約: ~/Library/Application Support/ta2debug/commands/<UUID>.ta2cmd） ----
 // dylib（やメイン実行ファイル）がロードされた直後、そのイメージ UUID のコマンドファイルがあれば、
 // その各行を 1 行 1 コマンドとしてバッチ実行する（空行・# コメントは無視。= -s スクリプトと同じ扱い）。
@@ -3812,8 +3833,8 @@ void applyImageLoadCommands() {
     if (!f) continue;                                  // 規約ファイルが無い＝何もしない
     int ran = 0; std::string ln;
     while (std::getline(f, ln)) {
-      std::string t = trimStr(ln);
-      if (t.empty() || t[0] == '#') continue;          // 空行・コメントは飛ばす
+      std::string t = normalizeScriptLine(ln); // 空行・# コメント除去・: 綴り許容（-s スクリプトと同一規則）
+      if (t.empty()) continue;
       runCommand(t);
       ran++;
     }
@@ -4055,24 +4076,8 @@ bool batchExec(const std::string& raw) {
   // まず、前コマンド以降に対象が終了/停止していないか拾う（取りこぼし防止）。
   // onexit stop が有効で終了/クラッシュを検知したら、ここで以降のコマンドを実行せず打ち切る。
   if (drainBatchEvents()) { batchPrint("onexit stop: 対象が終了/クラッシュしたため、以降のコマンドを実行せずスクリプトを終了します"); return false; }
-  size_t a = raw.find_first_not_of(" \t"); if (a == std::string::npos) return true; // 空行
-  size_t b = raw.find_last_not_of(" \t");
-  std::string line = raw.substr(a, b - a + 1);
-  if (line[0] == '#') return true;                 // 行頭コメント（行まるごと）
-  // 行末（インライン）コメント: 空白の後ろの '#' 以降を落とす。ただし '#' の直後が数字のものは
-  // bd/bt のブレイク番号（例 bd #3）や memo 内の "#42" なので対象外にする。語中の # も残す
-  // （直前が空白のときだけコメント開始とみなす。パスや引数中の a#b は壊さない）。
-  for (size_t i = 1; i < line.size(); i++) {
-    if (line[i] != '#') continue;
-    if (line[i - 1] != ' ' && line[i - 1] != '\t') continue;        // 直前が空白でなければ語中 # → 残す
-    if (i + 1 < line.size() && line[i + 1] >= '0' && line[i + 1] <= '9') continue; // #<数字> → 残す
-    size_t cut = line.find_last_not_of(" \t", i - 1);               // # 手前の空白も落とす
-    line = (cut == std::string::npos) ? std::string() : line.substr(0, cut + 1);
-    break;
-  }
-  if (line.empty()) return true;                   // 実質コメントだけの行
-  if (line[0] == ':') line = line.substr(1);        // TUI と同じ ':' 綴りも許容
-  if (line.empty()) return true;
+  std::string line = normalizeScriptLine(raw); // 前後空白・#コメント(行頭/行末)除去・':' 綴り許容
+  if (line.empty()) return true;               // 空行・コメントのみ
 
   std::string cmd = line, arg;
   size_t sp = line.find(' ');
