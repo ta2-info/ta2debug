@@ -282,6 +282,8 @@ help.cmd.atandt                = switch disassembly to AT&T syntax (default) (x8
 help.cmd.baseoff               = show disassembly addresses relative to the image base
 help.cmd.baseon                = show disassembly addresses as real addresses (default)
 help.cmd.mouse                 = mouse on/off (toggle if omitted). ON = click/drag select-copy, OFF = back to the terminal's own selection
+help.cmd.autocmd               = toggle auto-applying commands/<UUID>.ta2cmd when a dylib loads (shows status if omitted; start with --no-autocmd to disable)
+usage.autocmd                  = usage: autocmd [on|off] (shows status if omitted)
 help.cmd.help                  = this help
 
 # ---- ui.* (shared frontend text) ----
@@ -357,6 +359,8 @@ ui.search.cancelled            = search cancelled
 ui.search.progress             = searching symbols... {done}/{total} (ESC to cancel)
 ui.mouse.on                    = mouse: ON (click to move cursor; drag-select is the terminal's)
 ui.mouse.off                   = mouse: OFF (back to the terminal's selection)
+ui.autocmd.on                  = auto-apply commands/<UUID>.ta2cmd on dylib load: ON
+ui.autocmd.off                 = auto-apply commands/<UUID>.ta2cmd on dylib load: OFF
 ui.copied                      = copied {n} bytes
 ui.examine.no_prev             = no x yet (start with x <expr>)
 ui.picker.title                = Select a process to attach (your own programs only)

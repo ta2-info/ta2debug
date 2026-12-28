@@ -52,6 +52,7 @@ struct UiAction {
     SetMouse,             // :mouse on / off（flag）
     ToggleMouse,          // :mouse
     SetBaseRelative,      // :baseoff（flag=true）/ :baseon（flag=false）
+    SetAutocmd,           // :autocmd [on|off]（text="on"/"off"/""=状態表示）。dbg_.setAutocmd
     WaitForStop,          // バッチ: 停止（または対象終了）を待って停止レポートを出す
     PrintBacktrace,       // バッチ: where / backtrace / frames
     // ---- Posted の完了（CommandFinished ok）後に行うフォローアップ ----

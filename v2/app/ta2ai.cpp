@@ -52,6 +52,8 @@ public:
   }
   ~BatchApp() { dbg_.unsubscribe(sub_); }
 
+  void setAutocmd(bool on) { dbg_.setAutocmd(on); } // --no-autocmd 用
+
   // 1 行実行。false を返したら終了（quit）。
   bool exec(const std::string& raw) {
     ParseResult pr = interp_.execute(raw, FrontEndKind::Batch);
@@ -153,6 +155,9 @@ private:
         break;
       }
       case UiAction::SetBaseRelative: emit1(tr_.tr(Msg::of(a.flag ? MsgId::UiBaseoffOn : MsgId::UiBaseoffOff))); break;
+      case UiAction::SetAutocmd:
+        if (a.text == "on") dbg_.setAutocmd(true); else if (a.text == "off") dbg_.setAutocmd(false);
+        emit1(tr_.tr(Msg::of(dbg_.autocmdEnabled() ? MsgId::UiAutocmdOn : MsgId::UiAutocmdOff))); break;
       case UiAction::ContinueExamine: continueExamine(a.text); break;
       case UiAction::ShowBreakpoints: emit(report_.breakpoints(dbg_.breakpoints(), dbg_.pendingBreakpoints().names)); break;
       case UiAction::ShowImages: emit(report_.images(dbg_.images())); break;
@@ -228,12 +233,13 @@ void printUsage() {
 
 int main(int argc, char** argv) {
   std::vector<std::string> ocmds, target;
-  std::string scriptPath; bool haveScript = false;
+  std::string scriptPath; bool haveScript = false; bool noAutocmd = false;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     if (a == "-b" || a == "--batch") continue;            // v1 互換（常にバッチ）
     else if (a == "-o") { if (i + 1 < argc) ocmds.push_back(argv[++i]); }
     else if (a == "-s" || a == "--source") { if (i + 1 < argc) { scriptPath = argv[++i]; haveScript = true; } }
+    else if (a == "--no-autocmd") noAutocmd = true;       // dylib ロード時 .ta2cmd 自動適用を無効化
     else if (a == "-h" || a == "--help") { printUsage(); return 0; }
     else target.push_back(a);
   }
@@ -258,6 +264,7 @@ int main(int argc, char** argv) {
   bool fromStdin = ocmds.empty() && !haveScript;
 
   BatchApp app;
+  if (noAutocmd) app.setAutocmd(false);
   for (auto& l : script) if (!app.exec(l)) return 0;
   if (fromStdin) {
     char buf[2048];

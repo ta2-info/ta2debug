@@ -305,6 +305,8 @@ TA2_MSG(HelpAtandt,               "help.cmd.atandt",               "逆アセン
 TA2_MSG(HelpBaseoff,              "help.cmd.baseoff",              "逆アセンブルのアドレスを イメージ先頭相対 で表示")
 TA2_MSG(HelpBaseon,               "help.cmd.baseon",               "逆アセンブルのアドレスを 実アドレス(既定) で表示")
 TA2_MSG(HelpMouse,                "help.cmd.mouse",                "マウス操作の ON/OFF（省略でトグル）。ON=クリック/ドラッグ選択コピー、OFF=端末側の選択に戻す")
+TA2_MSG(HelpAutocmd,              "help.cmd.autocmd",              "dylib ロード時に commands/<UUID>.ta2cmd を自動適用する機能の ON/OFF（省略で状態表示。起動時 --no-autocmd で OFF）")
+TA2_MSG(UsageAutocmd,             "usage.autocmd",                 "使い方: autocmd [on|off]（省略で状態表示）")
 TA2_MSG(HelpHelp,                 "help.cmd.help",                 "このヘルプ")
 
 // ===== L3 Presentation（ta2ui / ta2tui / ta2ai）の固定文言 =====
@@ -401,6 +403,8 @@ TA2_MSG(UiSearchCancelled,        "ui.search.cancelled",           "探索を中
 TA2_MSG(UiSearchProgress,         "ui.search.progress",            "シンボル探索中… {done}/{total}（ESC で中止）")
 TA2_MSG(UiMouseOn,                "ui.mouse.on",                   "マウス: ON（クリックでカーソル／ドラッグ選択は端末）")
 TA2_MSG(UiMouseOff,               "ui.mouse.off",                  "マウス: OFF（端末側の選択に戻す）")
+TA2_MSG(UiAutocmdOn,              "ui.autocmd.on",                 "dylib ロード時の commands/<UUID>.ta2cmd 自動適用: ON")
+TA2_MSG(UiAutocmdOff,             "ui.autocmd.off",                "dylib ロード時の commands/<UUID>.ta2cmd 自動適用: OFF")
 TA2_MSG(UiCopied,                 "ui.copied",                     "{n} バイトをコピーしました")
 TA2_MSG(UiExamineNoPrev,          "ui.examine.no_prev",            "まだ x を実行していません（x <式> から）")
 

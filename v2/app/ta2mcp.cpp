@@ -241,6 +241,9 @@ private:
       case UiAction::ShowSymbols: emit(report_.symbols(dbg_.symbols(a.text, a.text2, 0))); break;
       case UiAction::ShowAnnotations: emit(report_.annotations(dbg_.annotations(a.text))); break;
       case UiAction::ShowHelp: emit(report_.help()); break;
+      case UiAction::SetAutocmd:
+        if (a.text == "on") dbg_.setAutocmd(true); else if (a.text == "off") dbg_.setAutocmd(false);
+        emit1(tr_.tr(Msg::of(dbg_.autocmdEnabled() ? MsgId::UiAutocmdOn : MsgId::UiAutocmdOff))); break;
       case UiAction::PrintBacktrace:
         if (dbg_.state() == RunState::Stopped) emit(report_.backtrace(dbg_.backtrace()));
         else emit1(tr_.tr(Msg::of(MsgId::UiNotStopped)));
@@ -766,6 +769,7 @@ J toolsList() {
   addTool(tools, "vector_registers", "Vector/FP registers (xmm/v) at the stop.", schemaOf({{"thread","integer","Thread id (0 = stop thread).",false}}));
   addTool(tools, "debug_registers", "Raw debug registers (dr/bvr...) at the stop.", schemaOf({{"thread","integer","Thread id (0 = stop thread).",false}}));
   addTool(tools, "set_syntax", "Set disassembly syntax to 'intel' or 'att' (x86 only).", schemaOf({{"syntax","string","'intel' or 'att'.",true}}));
+  addTool(tools, "set_autocmd", "Enable/disable auto-applying commands/<UUID>.ta2cmd when a dylib loads (default on). Returns ok + state.", schemaOf({{"enabled","boolean","true=enable, false=disable.",true}}));
 
   // 汎用
   addTool(tools, "exec", "Escape hatch: run one raw ta2debug command line and return its plain text. Use list_commands to discover commands.",
@@ -1040,6 +1044,13 @@ bool handleToolCall(McpEngine& eng, const J& params, J& out) {
     McpEngine::Exec e = eng.execCmd(s == "intel" ? "intel" : "atandt");
     out = e.ok ? toolJson(okResult(eng, e)) : toolErr(e.error.empty() ? "failed" : e.error); return true;
   }
+  if (name == "set_autocmd") {
+    bool on = aBool(args, "enabled", true);
+    eng.dbg().setAutocmd(on);
+    J o = J::object(); o.set("ok", J::boolean(true)); o.set("autocmd", J::boolean(on));
+    o.set("message", J::string(eng.tr().tr(Msg::of(on ? MsgId::UiAutocmdOn : MsgId::UiAutocmdOff))));
+    out = toolJson(o); return true;
+  }
 
   // ---- 汎用 ----
   if (name == "exec") {
@@ -1085,6 +1096,7 @@ void handleRequest(const J& req, McpEngine& eng) {
 int main(int argc, char** argv) {
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
+    if (a == "--no-autocmd") continue; // 後で eng に反映（dylib ロード時 .ta2cmd 自動適用を無効化）
     if (a == "-h" || a == "--help") {
       fputs(
         "ta2mcp — ta2debug MCP(stdio JSON-RPC) サーバ（自作プログラム専用）\n"
@@ -1099,6 +1111,7 @@ int main(int argc, char** argv) {
   if (geteuid() != 0) { fprintf(stderr, "root 権限で実行してください\n"); return 1; }
 
   McpEngine eng;
+  for (int i = 1; i < argc; i++) if (std::string(argv[i]) == "--no-autocmd") eng.dbg().setAutocmd(false);
   std::string line;
   while (readLine(line)) {
     bool blank = true; for (char c : line) if (c != ' ' && c != '\t') { blank = false; break; }

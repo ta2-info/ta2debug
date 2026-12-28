@@ -36,7 +36,7 @@ StopProcessor::Outcome StopProcessor::process(const RawStop& raw) {
   s_.refreshAnnotations();            // ユーザ注釈を（外部編集を含め）読み直し、停止表示・BT に反映
   s_.syscalls().refineStopThread();   // syscall 停止キャッチポイントなら発火スレッドを確定（複数スレッド対応）
   s_.warmSymbols();                   // 初回停止でイメージが揃ったら裏でシンボルを先読み（冪等）
-  if (opts_.dyldNotifier) s_.dyld().ensure(); // dlopen 追従フックを設置（冪等。dyld 初期化後＝この停止で有効）
+  if (opts_.dyldNotifier || opts_.autocmd) s_.dyld().ensure(); // dlopen 追従フックを設置（冪等）。autocmd 有効ならバッチでもロード時適用のため張る
 
   AutoRunner::Verdict av = auto_.onStop(s_);
   if (av.keepGoing) {

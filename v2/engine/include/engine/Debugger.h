@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -82,6 +83,9 @@ public:
   pid_t pid() const { return pid_.load(); }
   bool canRestart();                     // :run で起動した対象があるか（R キーの可否）
   bool intelSyntax() const { return intel_.load(); }
+  // dylib ロード時の commands/<UUID>.ta2cmd 自動適用の ON/OFF（:autocmd / --no-autocmd 用）。
+  bool autocmdEnabled() const { return autocmd_.load(); }
+  void setAutocmd(bool on) { autocmd_.store(on); }
   ArchInfo arch();
   StopInfo stopInfo();                   // 直近の確定停止（Stopped 以外では既定値）
   std::vector<ThreadInfo> threads();     // tid 昇順
@@ -149,6 +153,10 @@ private:
   // 予約のうち、いま式が解決できるものを張る（v1 applyPendingNameBreakpoints）。返り値=今回張れた件数。
   // イメージ構成が増えたときだけ再評価する。handleRawStop（停止・dlopen 内部停止）から呼ぶ。
   int applyPendingNames();
+  // dylib ロード時: 新規ロードのイメージ UUID に commands/<UUID>.ta2cmd があれば中身を適用する
+  // （b/bh/w/ann/memo を engine 直接操作で。cont 前に呼ぶので初回呼び出し前に武装）。返り値=適用件数。
+  int applyAutocmdCommands();
+  bool applyAutocmdLine(const std::string& line); // 1 行適用。対応コマンドを適用できたら true。
   static Msg exprError(const Msg& err) { return Msg::of(MsgId::ErrExpr).sub("error", err); }
   bool stoppedLocked() { return state_.load() == RunState::Stopped && session_.isAttached() && session_.stepper().stopped(); }
   // 表示スレッド t（0=停止スレッド）のスレッド状態。停止中でなければ nullptr。
@@ -214,6 +222,8 @@ private:
   std::vector<PendingNameInfo> pendingNames_; // 名前で予約した未解決ブレイク（未ロード待ち）
   int pendingNameSeq_ = 0;             // 予約番号の採番
   size_t pendingNameImgCount_ = 0;     // 直近に再評価したときのイメージ数（増えた時だけ再評価）
+  std::atomic<bool> autocmd_{true};    // dylib ロード時 commands/<UUID>.ta2cmd 自動適用（opts_.autocmd 初期値・:autocmd 切替）
+  std::set<std::string> autocmdSeen_;  // 適用済みイメージ UUID（二重適用防止。新セッションで clear）
 
   std::mutex outMu_;                   // outbox_
   std::vector<DebugEvent> outbox_;     // 配信待ちの公開イベント

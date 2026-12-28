@@ -44,6 +44,7 @@ struct EngineOptions {
   bool dyldNotifier = true;           // バッチは false（v1 は TUI のみ ensureDyldNotifier）
   bool autoRestoreBreakpoints = true; // バッチは false（v1 は g_restorePending が TUI のみ）
   bool asyncEval = true;              // 式評価をジョブスレッドで行うか。バッチは false（同期評価）
+  bool autocmd = true;                // dylib ロード時に commands/<UUID>.ta2cmd を自動適用するか（--no-autocmd で false）
   // true: Debugger がエンジンスレッドを持ち、受信箱をそこで処理する（§7.2）。
   // false: インライン実行。呼び出し側が pump() / pumpWait() で受信箱を処理する（§7.2 末尾）。
   bool threaded = true;

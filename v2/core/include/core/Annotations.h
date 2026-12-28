@@ -35,6 +35,8 @@ public:
   static std::string dir();
   // そのイメージの注釈ファイルのパス（<dir>/<UUID>.t2a）。UUID が無ければ空。
   static std::string pathFor(const Image& img);
+  // そのイメージの自動コマンドファイルのパス（…/ta2debug/commands/<UUID>.ta2cmd）。UUID が無ければ空。
+  static std::string commandPathFor(const Image& img);
 
   // img の注釈ファイルを、未読なら読み、mtime が変わっていれば読み直す（条件2）。
   // 合成シンボルを作り直したら true。※メインスレッドの境界（コマンド／停止時）からのみ呼ぶこと。

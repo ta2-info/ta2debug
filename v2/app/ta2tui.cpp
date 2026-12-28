@@ -62,6 +62,7 @@ public:
     sub_ = dbg_.subscribe(&sink_);
   }
   ~TuiApp() { dbg_.unsubscribe(sub_); }
+  void setAutocmd(bool on) { dbg_.setAutocmd(on); } // --no-autocmd 用
 
   int run(const std::vector<std::string>& initial) {
     term_.enter();
@@ -344,6 +345,9 @@ private:
         if (Debugger::syscallNames(a.text, ns, err)) openOverlay(tr_.tr(Msg::of(MsgId::UiTitleSyscallNames)), report_.syscallNames(ns));
         else status_ = tr_.tr(err); break; }
       case UiAction::SetBaseRelative: baseRel_ = a.flag; status_ = tr_.tr(Msg::of(a.flag ? MsgId::UiBaseoffOn : MsgId::UiBaseoffOff)); break;
+      case UiAction::SetAutocmd:
+        if (a.text == "on") dbg_.setAutocmd(true); else if (a.text == "off") dbg_.setAutocmd(false);
+        status_ = tr_.tr(Msg::of(dbg_.autocmdEnabled() ? MsgId::UiAutocmdOn : MsgId::UiAutocmdOff)); break;
       case UiAction::ShowBreakpoints: openOverlay(tr_.tr(Msg::of(MsgId::UiTitleBreakpoints)), report_.breakpoints(dbg_.breakpoints(), dbg_.pendingBreakpoints().names)); break;
       case UiAction::ShowImages: openOverlay(tr_.tr(Msg::of(MsgId::UiTitleImages)), report_.images(dbg_.images())); break;
       case UiAction::ShowSegments: openOverlay(tr_.tr(Msg::of(MsgId::UiTitleSegments)), report_.segments(dbg_.segments(a.text))); break;
@@ -673,10 +677,11 @@ private:
 } // namespace
 
 int main(int argc, char** argv) {
-  std::vector<std::string> target;
+  std::vector<std::string> target; bool noAutocmd = false;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
-    if (a == "-h" || a == "--help") { fputs("ta2tui [pid | パス [引数...]]   対話 TUI（自作プログラム専用。要 root）\n", stdout); return 0; }
+    if (a == "-h" || a == "--help") { fputs("ta2tui [pid | パス [引数...]] [--no-autocmd]   対話 TUI（自作プログラム専用。要 root）\n", stdout); return 0; }
+    if (a == "--no-autocmd") { noAutocmd = true; continue; } // dylib ロード時 .ta2cmd 自動適用を無効化
     target.push_back(a);
   }
   if (geteuid() != 0) { fprintf(stderr, "root 権限で実行してください\n"); return 1; }
@@ -693,5 +698,6 @@ int main(int argc, char** argv) {
   }
 
   TuiApp app;
+  if (noAutocmd) app.setAutocmd(false);
   return app.run(initial);
 }

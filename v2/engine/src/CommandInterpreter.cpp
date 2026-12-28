@@ -469,6 +469,11 @@ ParseResult hMouse(Ctx c) {
   }
   return ui(UiAction::ToggleMouse); // 省略＝トグル
 }
+ParseResult hAutocmd(Ctx c) {
+  std::string a = trimStr(c.arg);
+  if (!a.empty() && a != "on" && a != "off") return errorResult(MsgId::UsageAutocmd);
+  return ui(action(UiAction::SetAutocmd, a)); // text="on"/"off"/""（空=状態表示）
+}
 ParseResult hHelp(Ctx) { return ui(UiAction::ShowHelp); }
 
 std::vector<CommandSpec> buildTable() {
@@ -533,6 +538,7 @@ std::vector<CommandSpec> buildTable() {
     {"baseoff", {},          {"baseoff"},           G::Display, "",                     N, MsgId::HelpBaseoff, U, hBaseoff},
     {"baseon",  {},          {"baseon"},            G::Display, "",                     N, MsgId::HelpBaseon,  U, hBaseon},
     {"mouse",   {},          {"mouse"},             G::Display, "[on|off]",             N, MsgId::HelpMouse,   U | T, hMouse},
+    {"autocmd", {},          {"autocmd"},           G::Display, "[on|off]",             MsgId::UsageAutocmd, MsgId::HelpAutocmd, U | T, hAutocmd},
     // --- その他 ---
     {"help",    {"h", "?"},  {"help"},              G::Misc, "",                        N, MsgId::HelpHelp,    U, hHelp},
   };

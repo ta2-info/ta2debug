@@ -1,6 +1,9 @@
 #include "engine/Debugger.h"
 
+#include <fstream>
 #include <utility>
+
+#include "core/Annotations.h"
 
 namespace ta2 {
 namespace engine {
@@ -12,6 +15,7 @@ Debugger::Debugger(EngineOptions opts)
     stops_(session_, bps_, auto_, opts_),
     jobs_(session_, inbox_) {
   session_.warmer().setEnabled(opts_.warmSymbols); // バッチは先読みしない
+  autocmd_.store(opts_.autocmd); // dylib ロード時の .ta2cmd 自動適用（--no-autocmd で false）
   if (opts_.threaded) engine_ = std::thread([this] { engineLoop(); });
 }
 
@@ -177,6 +181,9 @@ void Debugger::handleRawStop(const RawStop& raw) {
   bool resolveNames = (o.kind == StopProcessor::Outcome::Internal && !o.threadStart) ||
                       o.kind == StopProcessor::Outcome::Stopped;
   int napplied = resolveNames ? applyPendingNames() : 0;
+  // dylib ロード時: 新規ロードのイメージの commands/<UUID>.ta2cmd を cont 前に適用（初回呼び出し前に武装）。
+  // 内部停止(dlopen)・確定停止の双方で走査（UUID デデュープ）。evalSync 同期なので cont 前に張り切る。
+  int nautocmd = resolveNames ? applyAutocmdCommands() : 0;
   switch (o.kind) {
     case StopProcessor::Outcome::Dropped:
       break;
@@ -185,7 +192,7 @@ void Debugger::handleRawStop(const RawStop& raw) {
       //  - dlopen: 保留ブレイク（保存／名前予約）を対象が suspend 中のうちに装着し終えてから cont。
       //  - threadStart: StopProcessor が既に HW を全スレッドへ貼り直し済み。イメージ変化は無い。
       if (!o.threadStart) emit(ev::ImagesChanged{o.pendingApplied, true});
-      if (o.breakpointsChanged || napplied > 0) emit(ev::BreakpointsChanged{});
+      if (o.breakpointsChanged || napplied > 0 || nautocmd > 0) emit(ev::BreakpointsChanged{});
       setState(RunState::Running);
       session_.stepper().cont();
       break;
@@ -195,7 +202,7 @@ void Debugger::handleRawStop(const RawStop& raw) {
     case StopProcessor::Outcome::Stopped:
       stopInfo_ = o.info;
       if (o.imagesChanged || o.pendingApplied > 0) emit(ev::ImagesChanged{o.pendingApplied, false});
-      if (o.breakpointsChanged || napplied > 0) emit(ev::BreakpointsChanged{});
+      if (o.breakpointsChanged || napplied > 0 || nautocmd > 0) emit(ev::BreakpointsChanged{});
       setState(RunState::Stopped);
       emit(ev::Stopped{o.info});
       break;
@@ -265,6 +272,7 @@ void Debugger::detachSession() {
   stops_.reset();
   stopInfo_ = StopInfo();
   pendingNames_.clear(); pendingNameImgCount_ = 0; // 新しい対象へ前セッションの予約は持ち越さない
+  autocmdSeen_.clear(); // 新しい対象では .ta2cmd を改めて適用できるように
   attached_ = false; pid_ = 0;
 }
 
@@ -337,6 +345,96 @@ int Debugger::applyPendingNames() {
   }
   pendingNames_.swap(still);
   return applied;
+}
+
+// スクリプト行の正規化（v1 main.cpp normalizeScriptLine と同一規則）。前後空白除去、行頭 '#'（行まるごと）
+// と行末（直前が空白の）'#' コメント除去（'#<数字>' と語中 # は残す）、先頭 ':' 許容。空なら ""。
+static std::string normalizeScriptLine(const std::string& raw) {
+  size_t a = raw.find_first_not_of(" \t"); if (a == std::string::npos) return "";
+  size_t b = raw.find_last_not_of(" \t");
+  std::string line = raw.substr(a, b - a + 1);
+  if (line[0] == '#') return "";
+  for (size_t i = 1; i < line.size(); i++) {
+    if (line[i] != '#') continue;
+    if (line[i - 1] != ' ' && line[i - 1] != '\t') continue;
+    if (i + 1 < line.size() && line[i + 1] >= '0' && line[i + 1] <= '9') continue;
+    size_t cut = line.find_last_not_of(" \t", i - 1);
+    line = (cut == std::string::npos) ? std::string() : line.substr(0, cut + 1);
+    break;
+  }
+  if (line.empty()) return "";
+  if (line[0] == ':') line = line.substr(1);
+  return line;
+}
+
+// 1 行の .ta2cmd を適用（engine 直接操作。対応は b/bh/w/ann/memo のみ＝ロード時 autocmd の実用範囲）。
+bool Debugger::applyAutocmdLine(const std::string& line) {
+  size_t sp = line.find_first_of(" \t");
+  std::string cmd = (sp == std::string::npos) ? line : line.substr(0, sp);
+  std::string arg; // コマンド後ろ（前後空白除去）
+  if (sp != std::string::npos) {
+    size_t s = line.find_first_not_of(" \t", sp);
+    if (s != std::string::npos) { size_t e = line.find_last_not_of(" \t"); arg = line.substr(s, e - s + 1); }
+  }
+  auto setBp = [&](BpKind kind, const std::string& expr, const WatchParams& w) -> bool {
+    if (expr.empty()) return false;
+    uint64_t addr = 0; Msg e;
+    if (evalSync(AddrSpec(expr), addr, e)) {
+      return bps_.addKind(kind, addr, /*enabled=*/true, w.size, w.onRead, w.onWrite) != nullptr; // addKind が HW 同期も行う
+    }
+    if (!AddrSpec(expr).isNumber() && isReservableErr(e)) { reserveName(expr, kind, w); return true; } // 依存未ロード等 → 予約
+    return false;
+  };
+  if (cmd == "b")  return setBp(BpKind::Soft, arg, WatchParams{});
+  if (cmd == "bh") return setBp(BpKind::HwExec, arg, WatchParams{});
+  if (cmd == "w") {
+    // w <expr> [size] [r|w|rw]
+    std::vector<std::string> toks; { std::string cur; for (char ch : arg) { if (ch==' '||ch=='\t') { if(!cur.empty()){toks.push_back(cur);cur.clear();} } else cur.push_back(ch);} if(!cur.empty()) toks.push_back(cur); }
+    if (toks.empty()) return false;
+    WatchParams w; // 既定 size=8, write
+    if (toks.size() >= 2) { int sz = atoi(toks[1].c_str()); if (sz==1||sz==2||sz==4||sz==8) w.size = sz; }
+    if (toks.size() >= 3) { std::string m = toks[2]; w.onRead = (m.find('r')!=std::string::npos); w.onWrite = (m.find('w')!=std::string::npos); if(!w.onRead&&!w.onWrite) w.onWrite=true; }
+    return setBp(BpKind::Watch, toks[0], w);
+  }
+  if (cmd == "ann" || cmd == "memo") {
+    size_t comma = arg.find(',');
+    if (comma == std::string::npos) return false;
+    std::string expr = arg.substr(0, comma);
+    std::string text = arg.substr(comma + 1);
+    // 前後空白を落とす
+    auto trim = [](std::string s){ size_t a=s.find_first_not_of(" \t"); if(a==std::string::npos) return std::string(); size_t b=s.find_last_not_of(" \t"); return s.substr(a,b-a+1); };
+    expr = trim(expr);
+    uint64_t addr = 0; Msg e;
+    if (!evalSync(AddrSpec(expr), addr, e)) return false;
+    const Image* im = session_.images().byAddress(addr);
+    if (!im) return false;
+    Msg err;
+    if (cmd == "ann") { std::string nm = trim(text); if (nm.empty()) return false; return session_.annotations().setName(*im, addr, nm, err); }
+    return session_.annotations().setMemo(*im, addr, text, err); // memo は前後空白を保つ（trim しない）
+  }
+  return false; // 非対応コマンドは無視
+}
+
+// 新規ロードのイメージ（UUID でデデュープ）に commands/<UUID>.ta2cmd があれば中身を適用。返り値=適用件数。
+int Debugger::applyAutocmdCommands() {
+  if (!autocmd_.load() || !session_.isAttached()) return 0;
+  int total = 0;
+  for (const auto& im : session_.images().images()) {
+    std::string uid = BreakpointService::uuidHexOf(im);
+    if (uid.empty()) continue;
+    if (!autocmdSeen_.insert(uid).second) continue;   // 既に処理済み
+    std::string path = Annotations::commandPathFor(im);
+    if (path.empty()) continue;
+    std::ifstream f(path);
+    if (!f) continue;                                  // 規約ファイルが無い＝何もしない
+    std::string ln;
+    while (std::getline(f, ln)) {
+      std::string line = normalizeScriptLine(ln);
+      if (line.empty()) continue;
+      if (applyAutocmdLine(line)) total++;
+    }
+  }
+  return total;
 }
 
 } // namespace engine
