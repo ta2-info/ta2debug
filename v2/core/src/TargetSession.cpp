@@ -7,7 +7,9 @@
 #include <vector>
 
 #include <dlfcn.h>
+#include <libkern/OSByteOrder.h>
 #include <mach/mach_vm.h>
+#include <mach-o/fat.h>
 #include <mach-o/loader.h>
 
 #include "core/BranchResolver.h"
@@ -170,6 +172,53 @@ bool TargetSession::syscallAtStop(SyscallCall& out) {
   // mach_msg バッファやポインタ引数を $rbp±/<sym>+ 等へ推定解釈（describePtr を委譲）。
   return decodeSyscallAt(target_, bps_, stepper_.stopPc(), stepper_.stopState().data(), out,
                          [this](uint64_t a) { return describePtr(a); });
+}
+
+// __TEXT セグメントの内容をディスク上の Mach-O ファイルから読み直してメモリへ書き戻す（復元）。
+// fat バイナリは対象 arch のスライスの先頭オフセットを fileoff に加える（v1 Session::restoreTextSegment と同一）。
+size_t TargetSession::restoreTextSegment(const Image& img, std::string& err) {
+  if (!target_.isAttached()) { err = "not attached"; return 0; }
+  const Segment* text = nullptr;
+  for (const auto& s : img.segments) if (s.name == "__TEXT") { text = &s; break; }
+  if (!text) { err = img.name + ": no __TEXT segment"; return 0; }
+  if (text->filesize == 0) { err = "__TEXT filesize is 0"; return 0; }
+
+  FILE* f = fopen(img.path.c_str(), "rb");
+  if (!f) { err = "cannot open file: " + img.path; return 0; }
+
+  uint64_t sliceOff = 0; // fat(universal) なら対象 arch のスライス先頭（thin は 0）
+  uint32_t magic = 0;
+  if (fread(&magic, 1, 4, f) == 4 && (magic == FAT_MAGIC || magic == FAT_CIGAM ||
+                                      magic == FAT_MAGIC_64 || magic == FAT_CIGAM_64)) {
+    bool is64 = (magic == FAT_MAGIC_64 || magic == FAT_CIGAM_64);
+    uint32_t nfat = 0; (void)fread(&nfat, 1, 4, f); nfat = OSSwapBigToHostInt32(nfat);
+    cpu_type_t want = target_.arch().cpuType();
+    bool found = false;
+    for (uint32_t i = 0; i < nfat && i < 64; i++) {
+      if (is64) {
+        struct fat_arch_64 fa = {};
+        if (fread(&fa, 1, sizeof(fa), f) != sizeof(fa)) break;
+        if ((cpu_type_t)OSSwapBigToHostInt32(fa.cputype) == want) { sliceOff = OSSwapBigToHostInt64(fa.offset); found = true; break; }
+      } else {
+        struct fat_arch fa = {};
+        if (fread(&fa, 1, sizeof(fa), f) != sizeof(fa)) break;
+        if ((cpu_type_t)OSSwapBigToHostInt32(fa.cputype) == want) { sliceOff = OSSwapBigToHostInt32(fa.offset); found = true; break; }
+      }
+    }
+    if (!found) { fclose(f); err = "fat binary: no slice for target arch"; return 0; }
+  }
+
+  std::vector<uint8_t> buf(text->filesize);
+  if (fseeko(f, (off_t)(sliceOff + text->fileoff), SEEK_SET) != 0 ||
+      fread(buf.data(), 1, buf.size(), f) != buf.size()) {
+    fclose(f); err = "cannot read __TEXT from file"; return 0;
+  }
+  fclose(f);
+
+  uint64_t memAddr = text->vmaddr + img.slide; // 実行時アドレス（__TEXT は通常 loadAddr に一致）
+  if (!target_.writeMemory(memAddr, buf.data(), buf.size())) { err = "cannot write memory (protection)"; return 0; }
+  bps_.reinstallSoftInRange(memAddr, buf.size()); // 上書きで消えたソフトブレイク(INT3)を張り直す
+  return buf.size();
 }
 
 namespace {

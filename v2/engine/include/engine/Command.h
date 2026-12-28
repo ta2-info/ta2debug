@@ -57,6 +57,7 @@ struct Describe { AddrSpec at; };                    // :sym。value + where
 // :x。spec が空なら従来の 16 進ダンプ（classicBytes バイト）、あれば x/NFS。結果は payload の ExamineResult。
 struct Examine  { AddrSpec at; std::string spec; int classicBytes = 64; };
 struct SetDisasmSyntax { bool intel = false; };
+struct RestoreText { std::string image; };           // restoretext [イメージ名]（空=主実行ファイル）。__TEXT をディスクから復元
 // nz: 範囲に 0 以外のバイトがあるか探す。second は sizeMode ならサイズ、そうでなければ終了アドレス。
 struct ScanNonZero { AddrSpec at; AddrSpec second; bool sizeMode = false; };
 
@@ -70,7 +71,8 @@ using Command = std::variant<
   cmd::SetRegister, cmd::WriteMemory, cmd::WriteValue, cmd::FillMemory, cmd::DumpToFile, cmd::LoadFromFile,
   cmd::SetAnnotation, cmd::RemoveAnnotation, cmd::AutoAnnotate, cmd::SetDefaultLib,
   cmd::SyscallWatch, cmd::SyscallWatchOff, cmd::SyscallStop, cmd::SyscallStopOff,
-  cmd::Evaluate, cmd::Describe, cmd::Examine, cmd::SetDisasmSyntax, cmd::ScanNonZero>;
+  cmd::Evaluate, cmd::Describe, cmd::Examine, cmd::SetDisasmSyntax, cmd::ScanNonZero,
+  cmd::RestoreText>;
 
 } // namespace engine
 } // namespace ta2

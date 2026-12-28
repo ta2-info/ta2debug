@@ -57,6 +57,9 @@ public:
   bool addSoft(uint64_t addr);
   bool removeSoft(uint64_t addr);
   bool has(uint64_t addr) const { return orig_.count(addr) != 0; }
+  // [base, base+len) 内の既設ソフトブレイクを張り直す。__TEXT 復元などでメモリを上書きして INT3 が
+  // 消えた後に呼ぶ: いまのメモリ内容を新しい「元バイト」として取り直し、INT3/BRK を書き戻す。
+  void reinstallSoftInRange(uint64_t base, uint64_t len);
 
   // 逆アセンブル/ダンプ表示用: buf[base..base+len) の INT3/BRK を元バイトへ戻す（表示だけ本来の命令に見せる）
   void maskInto(uint64_t base, uint8_t* buf, size_t len) const;

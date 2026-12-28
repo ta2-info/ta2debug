@@ -423,6 +423,12 @@ ParseResult hUnann(Ctx c) {
 
 ParseResult hAnns(Ctx c) { return ui(action(UiAction::ShowAnnotations, trimStr(c.arg))); }
 
+ParseResult hRestoreText(Ctx c) {
+  cmd::RestoreText r;
+  r.image = trimStr(c.arg); // 空=主実行ファイル
+  return posted(c, r);
+}
+
 // ---- syscall ----
 
 // "list [語|mach[:語]]" なら有効名の一覧（監視の有無・attach の有無に関係なく使える）。
@@ -524,6 +530,7 @@ std::vector<CommandSpec> buildTable() {
     {"memset",  {},          {"memset"},            G::Modify, "<expr>,<value expr>,<size expr>", MsgId::UsageMemset, MsgId::HelpMemset, A | T, hMemset},
     {"wf",      {},          {"wf"},                G::Modify, "<expr>,<size expr>,<path>", MsgId::UsageFileIo, MsgId::HelpWf, A | T, hFileIo},
     {"rf",      {},          {"rf"},                G::Modify, "<expr>,<size expr>,<path>", MsgId::UsageFileIo, MsgId::HelpRf, A | T, hFileIo},
+    {"restoretext", {"rtext"}, {"restoretext", "rtext"}, G::Modify, "[image]",            N, MsgId::HelpRestoretext, A | T, hRestoreText},
     // --- 注釈 ---
     {"ann",     {},          {"ann"},               G::Annotation, "<expr>,<name>[,<memo>]", MsgId::UsageAnn, MsgId::HelpAnn, A | T, hAnn},
     {"memo",    {},          {"memo"},              G::Annotation, "<expr>,<memo>",     MsgId::UsageMemo, MsgId::HelpMemo, A | T, hMemo},

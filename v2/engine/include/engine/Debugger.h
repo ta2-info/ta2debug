@@ -199,6 +199,7 @@ private:
   void exec(RequestId id, cmd::Examine& c);
   void exec(RequestId id, cmd::SetDisasmSyntax& c);
   void exec(RequestId id, cmd::ScanNonZero& c);
+  void exec(RequestId id, cmd::RestoreText& c);
 
   EngineOptions opts_;
   // メンバの並び = 生成順。inbox_ は session_（SessionSink& を握る）より先、サービスは session_ の後。

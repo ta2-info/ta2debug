@@ -770,6 +770,7 @@ J toolsList() {
   addTool(tools, "debug_registers", "Raw debug registers (dr/bvr...) at the stop.", schemaOf({{"thread","integer","Thread id (0 = stop thread).",false}}));
   addTool(tools, "set_syntax", "Set disassembly syntax to 'intel' or 'att' (x86 only).", schemaOf({{"syntax","string","'intel' or 'att'.",true}}));
   addTool(tools, "set_autocmd", "Enable/disable auto-applying commands/<UUID>.ta2cmd when a dylib loads (default on). Returns ok + state.", schemaOf({{"enabled","boolean","true=enable, false=disable.",true}}));
+  addTool(tools, "restore_text", "Restore an image's __TEXT segment from the on-disk executable file (undoes self-modification/patches). image empty = main executable.", schemaOf({{"image","string","Image name (empty = main executable).",false}}));
 
   // 汎用
   addTool(tools, "exec", "Escape hatch: run one raw ta2debug command line and return its plain text. Use list_commands to discover commands.",
@@ -1050,6 +1051,11 @@ bool handleToolCall(McpEngine& eng, const J& params, J& out) {
     J o = J::object(); o.set("ok", J::boolean(true)); o.set("autocmd", J::boolean(on));
     o.set("message", J::string(eng.tr().tr(Msg::of(on ? MsgId::UiAutocmdOn : MsgId::UiAutocmdOff))));
     out = toolJson(o); return true;
+  }
+  if (name == "restore_text") {
+    std::string img = aStr(args, "image"); // 空=主実行ファイル
+    McpEngine::Exec e = eng.execCmd(img.empty() ? std::string("restoretext") : ("restoretext " + img));
+    out = e.ok ? toolJson(okResult(eng, e)) : toolErr(e.error.empty() ? "failed" : e.error); return true;
   }
 
   // ---- 汎用 ----

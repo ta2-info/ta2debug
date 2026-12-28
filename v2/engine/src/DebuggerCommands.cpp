@@ -412,6 +412,21 @@ void Debugger::exec(RequestId id, cmd::LoadFromFile& c) {
   });
 }
 
+void Debugger::exec(RequestId id, cmd::RestoreText& c) {
+  if (!session_.isAttached()) { finishErr(id, Msg::of(MsgId::ErrNeedAttach)); return; }
+  const Image* im = c.image.empty() ? session_.images().mainExecutable()
+                                    : session_.images().byName(c.image);
+  if (!im) { finishErr(id, Msg::of(MsgId::ErrRestoreTextNoImage).str("name", c.image)); return; }
+  std::string err;
+  size_t n = session_.restoreTextSegment(*im, err);
+  if (n == 0) { finishErr(id, Msg::of(MsgId::ErrRestoreTextFailed).str("reason", err)); return; }
+  emit(ev::BreakpointsChanged{}); // 復元でソフトブレイクを張り直した可能性があるので一応通知
+  CommandResult r;
+  r.ok = true;
+  r.message = Msg::of(MsgId::RestoreTextDone).str("name", im->name).num("n", (int64_t)n);
+  finish(id, std::move(r));
+}
+
 void Debugger::exec(RequestId id, cmd::ScanNonZero& c) {
   if (!session_.isAttached()) { finishErr(id, Msg::of(MsgId::ErrNeedAttach)); return; }
   // 第2引数（サイズ or 終了アドレス）は先にその場で解釈し、開始アドレス式だけ非同期評価する。

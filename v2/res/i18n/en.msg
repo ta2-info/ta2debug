@@ -168,6 +168,9 @@ file.dumped                    = dumped {n} bytes from {addr} -> {path}
 err.file.empty                 = file is empty or unreadable
 file.loaded                    = wrote {n} bytes of {path} to {addr}
 err.mem.load_failed            = cannot write to memory
+restoretext.done               = restored {name}'s __TEXT ({n} bytes written back from the on-disk file)
+err.restoretext.no_image       = image not found: {name}
+err.restoretext.failed         = failed to restore __TEXT: {reason}
 nz.found                       = non-zero found: {addr} (start+{off}) = {val}  / nonzero {count} / scanned {scanned} bytes
 nz.all_zero                    = range [{start}, {end}) is all zero ({scanned} bytes)
 err.nz.range                   = end address must be greater than the start address
@@ -271,6 +274,7 @@ help.cmd.memset                = fill with a 1-byte value
 help.cmd.nz                    = find any non-zero byte in a range (<start>,<end> or <start>,+<size>)
 help.cmd.wf                    = dump memory to a file
 help.cmd.rf                    = load a file into memory
+help.cmd.restoretext           = restore the __TEXT segment from the on-disk executable (default: main executable; undoes self-modification/patches)
 help.cmd.ann                   = name an address (then usable via :b <name> / in expressions; also shown in output)
 help.cmd.memo                  = attach a memo to an address (empty memo removes it)
 help.cmd.unann                 = remove an annotation
