@@ -65,6 +65,9 @@ bool g_interactive = true; // TUI か（false=バッチ。イベントループ�
 bool g_autocmd = true;
 std::set<std::string> g_autocmdSeen;   // 適用済みイメージ（UUID hex。無ければパス）。二重適用を防ぐ
 bool g_autocmdRunning = false;         // 再入防止（.ta2cmd 内コマンドが再評価を誘発しても無限ループしない）
+// true の間は式評価を（TUI でも）同期で行う。autocmd をロード時の内部停止中に適用する際、シンボル解決が
+// 非同期だと設置前に cont してしまい（dylib のコードが先に走り）ブレイクを取りこぼすので、同期で張り切る。
+bool g_forceSyncEval = false;
 
 // バッチ: 対象が意図せず終了/クラッシュしたときにスクリプトを打ち切るか（既定は打ち切らない）。
 // onexit コマンド（スクリプト内）または CLI の --stop-on-exit で true にする。
@@ -2009,7 +2012,7 @@ void evalAsync(const std::string& expr,
   // 表示中スレッドのレジスタ状態をメインスレッドで取っておく（$reg がそのスレッドを見るように）。
   // 別スレッド評価に渡すのでコピー（値）で保持する。
   std::vector<uint8_t> regSnap = viewRegSnapshot();
-  if (!g_interactive) { // バッチ: 同期
+  if (!g_interactive || g_forceSyncEval) { // バッチ or 同期強制（autocmd 適用中）: その場で評価
     Expression ex(g_session);
     ex.setRegState(regSnap);
     uint64_t a = 0; std::string e;
@@ -3797,6 +3800,8 @@ void onKey(int c) {
 void applyImageLoadCommands() {
   if (!g_autocmd || g_autocmdRunning || !g_session.isAttached()) return;
   g_autocmdRunning = true;
+  bool savedSync = g_forceSyncEval;
+  g_forceSyncEval = true; // ロード時の内部停止中は b <sym> 等を同期で張り切ってから cont する（取りこぼし防止）
   for (const auto& im : g_session.images().images()) {
     std::string uid = uuidHexOf(im);
     if (uid.empty()) continue;                         // UUID 無し＝コマンドファイルを引けない
@@ -3815,6 +3820,7 @@ void applyImageLoadCommands() {
     std::string note = im.name + " の .ta2cmd: " + std::to_string(ran) + " 行適用";
     g_message += (g_message.empty() ? "" : "  ／ ") + note;
   }
+  g_forceSyncEval = savedSync;
   g_autocmdRunning = false;
 }
 
