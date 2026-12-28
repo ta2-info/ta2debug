@@ -19,6 +19,7 @@ struct CommandContext {
   std::string cmd;   // 入力された綴り（別名・"x/4xg" の形のまま）
   std::string arg;   // 最初の空白より後ろ（v1 と同じく切り詰めない）
   FrontEndKind fe;
+  Command* capture = nullptr; // 非 null なら posted() は post せず、ここへ Command を捕獲する（parseOnly）
 };
 
 namespace {
@@ -81,7 +82,8 @@ ParseResult posted(Ctx c, Command cmd, UiAction follow = UiAction()) {
   ParseResult r;
   r.kind = ParseResult::Posted;
   r.action = std::move(follow);
-  r.request = c.dbg.post(std::move(cmd));
+  if (c.capture) { *c.capture = std::move(cmd); r.request = 0; } // parseOnly: post せず捕獲
+  else r.request = c.dbg.post(std::move(cmd));
   return r;
 }
 // 対象を走らせるコマンド: バッチは完了後に停止を待つ（v1 batchExec の willStop）。
@@ -673,6 +675,12 @@ std::string CommandInterpreter::catalogJson() {
 }
 
 ParseResult CommandInterpreter::execute(const std::string& raw, FrontEndKind fe) {
+  return dispatch(raw, fe, /*capture=*/nullptr, /*doRefresh=*/true);
+}
+
+// execute() / parseOnly() の共通本体。capture 非 null なら post せず Command を捕獲（posted() 参照）。
+// doRefresh=false は autocmd 用（停止処理内＝エンジンのロック保持中なので refresh() を呼ぶと自己デッドロック）。
+ParseResult CommandInterpreter::dispatch(const std::string& raw, FrontEndKind fe, Command* capture, bool doRefresh) {
   std::string line = raw;
   if (fe == FrontEndKind::Batch) {
     // バッチ: 空行・# コメント・':' 接頭辞（TUI と同じ綴り）を許容する（v1 batchExec）。
@@ -692,7 +700,7 @@ ParseResult CommandInterpreter::execute(const std::string& raw, FrontEndKind fe)
     return r;
   }
   // コマンド実行前のこの境界で、イメージ一覧とユーザ注釈を最新化する（クエリで済むコマンドのため）。
-  dbg_.refresh();
+  if (doRefresh) dbg_.refresh();
 
   std::string cmd = line, arg;
   size_t sp = line.find(' ');
@@ -707,12 +715,33 @@ ParseResult CommandInterpreter::execute(const std::string& raw, FrontEndKind fe)
   if ((spec->flags & CommandSpec::NeedsAttach) && !dbg_.attached()) {
     r = errorResult(MsgId::ErrNeedAttach);
   } else {
-    CommandContext ctx{dbg_, *spec, cmd, arg, fe};
+    CommandContext ctx{dbg_, *spec, cmd, arg, fe, capture};
     r = spec->handler(ctx);
   }
   r.spec = spec;
   r.line = line;
   return r;
+}
+
+// 1 行を解釈するが post しない。Command を捕獲して ParsedCommand で返す（autocmd のロード時適用）。
+ParsedCommand CommandInterpreter::parseOnly(const std::string& line, FrontEndKind fe) {
+  ParsedCommand out;
+  Command captured;
+  ParseResult r = dispatch(line, fe, &captured, /*doRefresh=*/false);
+  switch (r.kind) {
+    case ParseResult::Posted:
+      out.ok = true; out.hasCommand = true;
+      out.command = std::move(captured); out.follow = std::move(r.action);
+      break;
+    case ParseResult::Ui:
+    case ParseResult::Empty:
+      out.ok = true; out.hasCommand = false; // 表示専用・空行・コメント＝適用対象なし
+      break;
+    case ParseResult::Error:
+      out.ok = false; out.error = std::move(r.error);
+      break;
+  }
+  return out;
 }
 
 } // namespace engine

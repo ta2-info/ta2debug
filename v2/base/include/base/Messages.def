@@ -409,6 +409,8 @@ TA2_MSG(UiMouseOn,                "ui.mouse.on",                   "マウス: O
 TA2_MSG(UiMouseOff,               "ui.mouse.off",                  "マウス: OFF（端末側の選択に戻す）")
 TA2_MSG(UiAutocmdOn,              "ui.autocmd.on",                 "dylib ロード時の commands/<UUID>.ta2cmd 自動適用: ON")
 TA2_MSG(UiAutocmdOff,             "ui.autocmd.off",                "dylib ロード時の commands/<UUID>.ta2cmd 自動適用: OFF")
+TA2_MSG(NoticeAutocmdFailed,      "notice.autocmd.failed",         "autocmd: 「{line}」を適用できませんでした（{reason}）")
+TA2_MSG(NoticeAutocmdSkipped,     "notice.autocmd.skipped",        "autocmd: 「{line}」をスキップしました（ロード時に実行できないコマンド、または解釈できません）")
 TA2_MSG(UiCopied,                 "ui.copied",                     "{n} バイトをコピーしました")
 TA2_MSG(UiExamineNoPrev,          "ui.examine.no_prev",            "まだ x を実行していません（x <式> から）")
 

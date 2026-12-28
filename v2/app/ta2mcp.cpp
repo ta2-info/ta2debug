@@ -72,6 +72,12 @@ public:
     : dbg_(mcpOptions()), tr_(loadCatalog(detectLocaleLang()), detectLocaleLang()),
       interp_(dbg_), report_(tr_, dbg_) {
     sub_ = dbg_.subscribe(&sink_);
+    // autocmd（dylib ロード時の .ta2cmd）を任意コマンドとして適用: parseOnly で捕獲し execInline で同期実行。
+    dbg_.setAutocmdHook([this](const std::string& line) -> bool {
+      ParsedCommand p = interp_.parseOnly(line, FrontEndKind::Batch);
+      if (!p.ok || !p.hasCommand) return false; // 解釈不可／表示専用コマンドは適用対象外
+      return dbg_.execInline(p.command);
+    });
   }
   ~McpEngine() { dbg_.unsubscribe(sub_); }
 

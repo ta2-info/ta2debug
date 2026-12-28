@@ -83,6 +83,16 @@ struct ParseResult {
   std::string line;                  // 前処理後の 1 行（バッチのエコー "ta2> " 用）
 };
 
+// 1 行を「post せずに」解釈した結果（autocmd のロード時適用用）。execute() と同じ表・検証・前処理を
+// 通すが、エンジン向けコマンドは post せず command に捕獲する。表示専用（Ui）・空行は hasCommand=false。
+struct ParsedCommand {
+  bool ok = false;        // 解釈成功（Error でない）
+  bool hasCommand = false;// エンジン向け Command を捕獲した（Posted 相当）
+  Command command;        // hasCommand のとき有効
+  UiAction follow;        // 完了後フォローアップ（autocmd では未使用）
+  Msg error;              // ok=false のとき
+};
+
 struct CommandContext; // ハンドラへ渡す文脈（実体は .cpp）
 
 struct CommandSpec {
@@ -127,7 +137,12 @@ public:
   // 1 行を解釈する。エンジン向けは post して RequestId を、表示向けは UiAction を、誤りは Msg を返す。
   ParseResult execute(const std::string& line, FrontEndKind fe);
 
+  // 1 行を解釈するが post しない（Command を捕獲して返す）。autocmd のロード時適用用。
+  // execute() と違い refresh() を呼ばない（エンジンのロック保持中＝停止処理内から呼ばれるため）。
+  ParsedCommand parseOnly(const std::string& line, FrontEndKind fe);
+
 private:
+  ParseResult dispatch(const std::string& raw, FrontEndKind fe, Command* capture, bool doRefresh);
   Debugger& dbg_;
 };
 

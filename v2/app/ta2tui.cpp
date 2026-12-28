@@ -60,6 +60,13 @@ public:
   TuiApp() : dbg_(EngineOptions::interactive()), tr_(loadCatalog(detectLocaleLang()), detectLocaleLang()),
              interp_(dbg_), report_(tr_, dbg_) {
     sub_ = dbg_.subscribe(&sink_);
+    // autocmd（dylib ロード時の .ta2cmd）を任意コマンドとして適用: parseOnly で捕獲し execInline で同期実行。
+    // threaded=true だがエンジンスレッドの停止処理内から呼ばれ、parseOnly/execInline はロックを取らない。
+    dbg_.setAutocmdHook([this](const std::string& line) -> bool {
+      ParsedCommand p = interp_.parseOnly(line, FrontEndKind::Batch);
+      if (!p.ok || !p.hasCommand) return false; // 解釈不可／表示専用コマンドは適用対象外
+      return dbg_.execInline(p.command);
+    });
   }
   ~TuiApp() { dbg_.unsubscribe(sub_); }
   void setAutocmd(bool on) { dbg_.setAutocmd(on); } // --no-autocmd 用

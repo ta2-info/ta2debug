@@ -86,6 +86,12 @@ public:
   // dylib ロード時の commands/<UUID>.ta2cmd 自動適用の ON/OFF（:autocmd / --no-autocmd 用）。
   bool autocmdEnabled() const { return autocmd_.load(); }
   void setAutocmd(bool on) { autocmd_.store(on); }
+  // autocmd の 1 行を「任意コマンド」として適用するフック（フロントが parseOnly→execInline で実装）。
+  // 未設定なら engine 直接適用（b/bh/w/ann/memo のみ）にフォールバックする。適用できたら true を返す。
+  void setAutocmdHook(std::function<bool(const std::string&)> h) { autocmdHook_ = std::move(h); }
+  // autocmd の文脈で、parseOnly が捕獲した Command をその場で同期実行する（inbox 不経由・ロック保持前提）。
+  // resume/ライフサイクル系（continue/step/restart/detach 等）は適用せず false を返す。
+  bool execInline(Command& c);
   ArchInfo arch();
   StopInfo stopInfo();                   // 直近の確定停止（Stopped 以外では既定値）
   std::vector<ThreadInfo> threads();     // tid 昇順
@@ -225,6 +231,10 @@ private:
   size_t pendingNameImgCount_ = 0;     // 直近に再評価したときのイメージ数（増えた時だけ再評価）
   std::atomic<bool> autocmd_{true};    // dylib ロード時 commands/<UUID>.ta2cmd 自動適用（opts_.autocmd 初期値・:autocmd 切替）
   std::set<std::string> autocmdSeen_;  // 適用済みイメージ UUID（二重適用防止。新セッションで clear）
+  std::function<bool(const std::string&)> autocmdHook_; // 任意コマンド適用フック（フロントが parseOnly→execInline）
+  bool inAutocmd_ = false;             // autocmd 適用中（evalThen を強制同期にする＝cont 前に張り切る）
+  CommandResult autocmdLast_;          // execInline 中の最後の exec 結果（finish(kAutocmdRequest) が捕獲）
+  static constexpr RequestId kAutocmdRequest = 0; // autocmd の exec に渡す番兵 id（実 id は nextRequest_{1} 始まり）
 
   std::mutex outMu_;                   // outbox_
   std::vector<DebugEvent> outbox_;     // 配信待ちの公開イベント

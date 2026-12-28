@@ -1,6 +1,7 @@
 #include "engine/Debugger.h"
 
 #include <fstream>
+#include <type_traits>
 #include <utility>
 
 #include "core/Annotations.h"
@@ -247,6 +248,7 @@ void Debugger::setState(RunState s) {
 }
 
 void Debugger::finish(RequestId id, CommandResult r) {
+  if (id == kAutocmdRequest) { autocmdLast_ = std::move(r); return; } // autocmd: emit せず捕獲（応答相関を汚さない）
   emit(ev::CommandFinished{id, std::move(r)});
 }
 
@@ -297,7 +299,7 @@ bool Debugger::evalSync(const AddrSpec& a, uint64_t& out, Msg& err) {
 
 void Debugger::evalThen(RequestId id, const AddrSpec& a, EvalApply apply) {
   if (a.isNumber()) { apply(true, a.number(), Msg()); return; }
-  if (!opts_.asyncEval) { // バッチ: その場で同期評価して即適用
+  if (!opts_.asyncEval || inAutocmd_) { // バッチ / autocmd 適用中: その場で同期評価して即適用（cont 前に張り切る）
     uint64_t v = 0; Msg e;
     bool ok = evalSync(a, v, e);
     apply(ok, v, e);
@@ -367,8 +369,10 @@ static std::string normalizeScriptLine(const std::string& raw) {
   return line;
 }
 
-// 1 行の .ta2cmd を適用（engine 直接操作。対応は b/bh/w/ann/memo のみ＝ロード時 autocmd の実用範囲）。
+// 1 行の .ta2cmd を適用。フック設定時（ta2ai/ta2tui/ta2mcp）は任意コマンド（parseOnly→execInline）。
+// 未設定時は engine 直接操作（対応は b/bh/w/ann/memo のみ）にフォールバックする。
 bool Debugger::applyAutocmdLine(const std::string& line) {
+  if (autocmdHook_) return autocmdHook_(line); // option B: フロントが parseOnly して execInline
   size_t sp = line.find_first_of(" \t");
   std::string cmd = (sp == std::string::npos) ? line : line.substr(0, sp);
   std::string arg; // コマンド後ろ（前後空白除去）
@@ -418,6 +422,7 @@ bool Debugger::applyAutocmdLine(const std::string& line) {
 // 新規ロードのイメージ（UUID でデデュープ）に commands/<UUID>.ta2cmd があれば中身を適用。返り値=適用件数。
 int Debugger::applyAutocmdCommands() {
   if (!autocmd_.load() || !session_.isAttached()) return 0;
+  refreshLocked(); // parseOnly は refresh を呼ばない（ロック保持中）。ここで一度だけ最新化する。
   int total = 0;
   for (const auto& im : session_.images().images()) {
     std::string uid = BreakpointService::uuidHexOf(im);
@@ -431,10 +436,33 @@ int Debugger::applyAutocmdCommands() {
     while (std::getline(f, ln)) {
       std::string line = normalizeScriptLine(ln);
       if (line.empty()) continue;
-      if (applyAutocmdLine(line)) total++;
+      autocmdLast_ = CommandResult{}; // execInline が exec 結果を入れる。未到達（parse 失敗等）なら空のまま
+      if (applyAutocmdLine(line)) { total++; continue; }
+      // 適用できなかった行を 1 行通知。exec まで到達して失敗していれば理由を添える。
+      if (!autocmdLast_.message.empty())
+        emit(ev::Notice{Msg::of(MsgId::NoticeAutocmdFailed).str("line", line).sub("reason", autocmdLast_.message)});
+      else
+        emit(ev::Notice{Msg::of(MsgId::NoticeAutocmdSkipped).str("line", line)});
     }
   }
   return total;
+}
+
+// autocmd の文脈で parseOnly が捕獲した Command をその場で同期実行する。
+// resume/ライフサイクル系は適用しない（直後に自分で cont するため二重 resume になる）。
+bool Debugger::execInline(Command& c) {
+  bool blocked = std::visit([](auto& x) -> bool {
+    using T = std::decay_t<decltype(x)>;
+    return std::is_same_v<T, cmd::Attach>   || std::is_same_v<T, cmd::Launch>   ||
+           std::is_same_v<T, cmd::Restart>  || std::is_same_v<T, cmd::Detach>   ||
+           std::is_same_v<T, cmd::Continue> || std::is_same_v<T, cmd::StepInto> ||
+           std::is_same_v<T, cmd::StepOver> || std::is_same_v<T, cmd::Auto>;
+  }, c);
+  if (blocked) return false; // autocmdLast_ は空のまま＝呼び出し側が「skipped」として通知
+  bool prev = inAutocmd_; inAutocmd_ = true;
+  std::visit([this](auto& x) { exec(kAutocmdRequest, x); }, c); // finish(kAutocmdRequest) が autocmdLast_ に捕獲
+  inAutocmd_ = prev;
+  return autocmdLast_.ok;
 }
 
 } // namespace engine
