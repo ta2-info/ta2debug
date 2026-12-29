@@ -2485,6 +2485,54 @@ void runCommand(const std::string& line) {
       char b[96]; snprintf(b, sizeof(b), "%-6s = 0x%016llx  (%lld)", r.name.c_str(), (unsigned long long)r.value, (long long)r.value);
       g_output.push_back(b);
     }
+  } else if (cmd == "call") {
+    // 対象内で関数を呼ぶ（lldb/gdb の call 相当）。構文: call <func>(<arg>, …)
+    // func と各引数は式（数値・$reg・module!sym 等）。整数/ポインタのみ・レジスタ渡し本数まで（第1弾）。
+    if (!g_session.isAttached()) { g_message = "先に attach してください"; return; }
+    if (g_state != UiState::Stopped) { g_message = "call は停止中のみ（まずブレイク等で停止してから）"; return; }
+    std::string expr = trimStr(arg);
+    size_t lp = expr.find('(');
+    if (lp == std::string::npos || expr.empty() || expr.back() != ')') {
+      g_message = "使い方: call <func>(<arg>, …)   例: call malloc(0x20)  /  call foo(1, $rdi)"; return;
+    }
+    std::string calleeExpr = trimStr(expr.substr(0, lp));
+    std::string inner = expr.substr(lp + 1, expr.size() - lp - 2); // '(' の次〜最後の ')' の手前
+    if (calleeExpr.empty()) { g_message = "呼び出す関数が空です"; return; }
+    // 引数をトップレベルのカンマで分割（ネストした括弧は無視する）。
+    std::vector<std::string> argExprs;
+    { std::string cur; int depth = 0;
+      for (char ch : inner) {
+        if (ch == '(') { depth++; cur.push_back(ch); }
+        else if (ch == ')') { depth--; cur.push_back(ch); }
+        else if (ch == ',' && depth == 0) { argExprs.push_back(trimStr(cur)); cur.clear(); }
+        else cur.push_back(ch);
+      }
+      std::string last = trimStr(cur);
+      if (!last.empty() || !argExprs.empty()) { if (!last.empty()) argExprs.push_back(last); }
+    }
+    // func と各引数を評価。
+    Expression ex(g_session); ex.setRegState(viewRegSnapshot());
+    uint64_t callee = 0; std::string eerr;
+    if (!ex.eval(calleeExpr, callee, eerr)) { g_message = "関数アドレスの式エラー: " + eerr; return; }
+    std::vector<uint64_t> argv; argv.reserve(argExprs.size());
+    for (size_t i = 0; i < argExprs.size(); i++) {
+      uint64_t v = 0; Expression ea(g_session); ea.setRegState(viewRegSnapshot());
+      if (!ea.eval(argExprs[i], v, eerr)) { char p[32]; snprintf(p, sizeof(p), "第%zu引数", i + 1); g_message = std::string(p) + "の式エラー: " + eerr; return; }
+      argv.push_back(v);
+    }
+    // 表示用ラベル "foo(0x1, 0x2)"。
+    std::string label = calleeExpr + "(";
+    for (size_t i = 0; i < argv.size(); i++) { if (i) label += ", "; char b[32]; snprintf(b, sizeof(b), "0x%llx", (unsigned long long)argv[i]); label += b; }
+    label += ")";
+    // 実行（同期ブロッキング。対象内で callee が走り、戻り番地トラップで戻る）。
+    Session::CallOutcome oc; std::string cerr;
+    if (!g_session.callFunction(callee, argv, oc, cerr)) { g_message = "call 失敗: " + cerr; return; }
+    char m[160];
+    if (oc.returned)
+      snprintf(m, sizeof(m), "%s = 0x%llx (%lld)", label.c_str(), (unsigned long long)oc.returnValue, (long long)oc.returnValue);
+    else
+      snprintf(m, sizeof(m), "呼び出しが中断されました（%s、0x%llx で停止）。状態は呼び出し前へ復元しました", label.c_str(), (unsigned long long)oc.stopPc);
+    g_message = m;
   } else if (cmd == "x" || cmd.rfind("x/", 0) == 0) {
     if (!g_session.isAttached()) { g_message = "先に attach してください"; return; }
     // 書式指定は "x/4xg 式" でも "x /4xg 式" でも可。無指定なら従来の 16 進ダンプ。
@@ -3236,6 +3284,7 @@ void runCommand(const std::string& line) {
       "  :wf <式>,<サイズ>,<パス>   メモリをファイルへ書出",
       "  :rf <式>,<サイズ>,<パス>   ファイルをメモリへ",
       "  :restoretext [イメージ名]  __TEXT セグメントをディスクの実行ファイルから復元（省略=主実行ファイル。自己書換/パッチを元に戻す）",
+      "  :call <func>(<引数>, …)    対象内で関数を呼び戻り値を返す（停止中）。例 call malloc(0x20) / call foo(1, $rdi)。整数/ポインタのみ・レジスタ渡し本数まで",
       "\x1b[36m― 例外（クラッシュ）検知 ―\x1b[0m",
       "  不正メモリ参照・不正命令・算術例外で対象が落ちると自動で停止し ⚠ を表示します。",
       "  停止後はレジスタ/メモリ/バックトレースを確認でき、c で対象を通常どおり終了させます。",

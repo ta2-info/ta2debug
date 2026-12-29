@@ -122,6 +122,20 @@ public:
   uint64_t callArgReg(const void* ts, int i) const override {
     return (i >= 0 && i <= 7) ? cst(ts)->__x[i] : 0; // AAPCS64: x0..x7
   }
+
+  int callArgRegCount() const override { return 8; }
+  void setCallArgReg(void* ts, int i, uint64_t v) const override {
+    if (i >= 0 && i <= 7) mut(ts)->__x[i] = v; // AAPCS64: x0..x7
+  }
+  uint64_t returnValueReg(const void* ts) const override { return cst(ts)->__x[0]; } // x0
+  bool setupCallFrame(void* ts, uint64_t func, uint64_t retAddr, const MemWriter& /*writeMem*/) const override {
+    auto* s = mut(ts);
+    s->__sp &= ~0xFULL;   // SP 16 整列（AAPCS64）
+    s->__lr = retAddr;    // 戻り番地は LR(x30)。スタックへの push は不要
+    s->__pc = func;
+    return true;
+  }
+
   uint64_t objcIsaMask() const override { return 0x0000000ffffffff8ULL; }
 
   const char* threadStateFlavorName(uint32_t f) const override {

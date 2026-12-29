@@ -50,6 +50,15 @@ public:
   bool suspend();
   bool resume();
 
+  // 個別スレッドの suspend/resume（call コマンドの案A: 対象スレッド以外を凍結する）。
+  bool suspendThread(thread_act_t t);
+  bool resumeThread(thread_act_t t);
+
+  // call コマンド用のスクラッチ領域。戻り番地トラップ(INT3/BRK)を置いて実行させるので READ|EXECUTE で確保する。
+  // 成功で outAddr に先頭アドレス。freeScratch で解放する。
+  bool allocateScratch(size_t size, uint64_t& outAddr);
+  bool freeScratch(uint64_t addr, size_t size);
+
   // dtrace の stop() など「外部」が掛けた task サスペンドを自分の計上に取り込む。
   // task_suspend は呼ばない（既に外部が suspend 済み）。以後 resume() 1 回で解除される。
   void adoptExternalSuspend();

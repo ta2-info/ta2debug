@@ -2211,6 +2211,119 @@ void Session::stepInto()   { if (manualStop_) resumeManual(Resume::Step);       
 void Session::stepOver()   { if (manualStop_) resumeManual(Resume::StepOver);   else decide(Resume::StepOver); }
 void Session::stepOverHw() { if (manualStop_) resumeManual(Resume::StepOverHw); else decide(Resume::StepOverHw); }
 
+// 対象プロセス内で callee(args...) を呼ぶ（call コマンド）。停止中（例外停止）のみ・同期ブロッキング。
+// 透過実行: 停止スレッドの全状態を保存→引数配置・PC=callee・戻り番地=スクラッチ RX ページの一時トラップ→
+// 他スレッド凍結（案A）→ decide(Resume::Call) で例外スレッドを起こし素直に再開。戻り番地トラップ到達を
+// onException が捕え resolvePendingCall が戻り値を読み・全状態を復元・凍結解除して本メソッドを起こす。
+bool Session::callFunction(uint64_t callee, const std::vector<uint64_t>& args,
+                           CallOutcome& out, std::string& err) {
+  if (!target_.isAttached()) { err = "先に attach してください"; return false; }
+  if (!stopped_.load())      { err = "call は停止中のみ（まずブレイク等で停止してから）"; return false; }
+  if (manualStop_)           { err = "この停止では call できません（Ctrl+C 停止中。例外停止＝ブレイク等で停止してから）"; return false; }
+  if (pendingCall_.active)   { err = "ほかの call を実行中です"; return false; }
+
+  Arch& a = target_.arch();
+  if ((int)args.size() > a.callArgRegCount()) {
+    char b[96]; snprintf(b, sizeof(b), "引数が多すぎます（レジスタ渡しは最大 %d 本。第1弾はスタック渡し非対応）", a.callArgRegCount());
+    err = b; return false;
+  }
+  thread_act_t T = stopThread_;
+  if (T == 0) { err = "停止スレッドが不明です"; return false; }
+
+  std::vector<uint8_t> saved = stopState_; // 呼び出し前の全レジスタ（復元用コピー）
+
+  // 戻り番地トラップ（スクラッチ 1 ページ・実行権付き）。
+  const size_t kScratch = 0x1000;
+  uint64_t retTrap = 0;
+  if (!target_.allocateScratch(kScratch, retTrap)) { err = "スクラッチ領域を確保できません"; return false; }
+  bps_.addSoft(retTrap); // 戻り番地に INT3/BRK を物理的に置く（物理層のみ。ユーザ bp 一覧には出さない）
+
+  // 呼び出し足場: 引数レジスタ → PC=callee・戻り番地=retTrap・スタック整列。
+  std::vector<uint8_t> frame = saved;
+  for (size_t i = 0; i < args.size(); i++) a.setCallArgReg(frame.data(), (int)i, args[i]);
+  auto writeMem = [this](uint64_t addr, const void* buf, size_t n) { return target_.writeMemory(addr, buf, n); };
+  if (!a.setupCallFrame(frame.data(), callee, retTrap, writeMem)) {
+    bps_.removeSoft(retTrap);
+    target_.freeScratch(retTrap, kScratch);
+    err = "呼び出し足場を組めません（スタック書込失敗）"; return false;
+  }
+
+  // 案A: 対象スレッド以外を凍結（レース回避。ロック保持スレッドを止めると callee がデッドロックし得るが、
+  // その場合も戻ってこないだけで、第1弾では自動タイムアウト無し＝呼び出し側の責任）。
+  std::vector<thread_act_t> suspended;
+  for (thread_act_t t : target_.threads())
+    if (t != T && target_.suspendThread(t)) suspended.push_back(t);
+
+  pendingCall_ = PendingCall{};
+  pendingCall_.active = true;
+  pendingCall_.thread = T;
+  pendingCall_.retTrap = retTrap;
+  pendingCall_.scratchSize = kScratch;
+  pendingCall_.saved = saved;              // 復元用
+  pendingCall_.suspended = std::move(suspended);
+
+  // 足場を対象へ反映（PC=callee、引数、戻り番地スタック）。状態は Stopped のまま＝透過実行。
+  target_.setThreadState(T, frame.data());
+  stopState_ = frame;
+  stopPc_ = callee;
+
+  decide(Resume::Call); // 例外スレッドが applyResume(Call) で素直に再開する
+
+  // 戻り番地トラップ到達（or 中断）を onException→resolvePendingCall が処理して done にする。
+  {
+    std::unique_lock<std::mutex> lk(callMu_);
+    callDoneCv_.wait(lk, [this] { return pendingCall_.done; });
+  }
+  out.returned = pendingCall_.returned;
+  out.returnValue = pendingCall_.returnValue;
+  out.stopPc = pendingCall_.interruptPc;
+  pendingCall_ = PendingCall{}; // 完了・後始末は resolvePendingCall 済み
+  return true;
+}
+
+// onException 冒頭から呼ぶ。進行中の call の戻り番地トラップ到達／中断を処理する。
+// true を返したら呼び出し側は「静かに再停止」する（停止イベントを出さない）。
+bool Session::resolvePendingCall(thread_act_t thread, exception_type_t exc, uint64_t pc,
+                                 const std::vector<uint8_t>& ts) {
+  if (!pendingCall_.active) return false;
+  Arch& a = target_.arch();
+  // 戻り番地トラップ命中か。x86 の INT3 は pc=命令の次なので softBreakPcBackup 分戻して比較する。
+  uint64_t at = (exc == EXC_BREAKPOINT) ? (pc - a.softBreakPcBackup()) : pc;
+  bool atReturn = (thread == pendingCall_.thread && exc == EXC_BREAKPOINT && at == pendingCall_.retTrap);
+
+  bool returned = false; uint64_t retVal = 0, interruptPc = 0;
+  if (atReturn) {
+    returned = true;
+    retVal = a.returnValueReg(ts.data()); // 復元前に読む（rax / x0）
+  } else {
+    interruptPc = pc; // callee 内クラッシュ／ユーザ bp 命中など
+  }
+
+  // 後始末: 戻り番地トラップを外し、呼び出し前の全状態へ復元、凍結した他スレッドを戻し、スクラッチ解放。
+  bps_.removeSoft(pendingCall_.retTrap);
+  stopState_ = pendingCall_.saved;
+  target_.setThreadState(thread, stopState_.data());
+  stopPc_ = a.pc(stopState_.data());
+  stopThread_ = thread;
+  stopExc_ = 0;          // クリーンな停止へ戻す（クラッシュ中断でも対象は巻き戻るので例外は消す）
+  lastWatchId_ = -1;
+  for (thread_act_t t : pendingCall_.suspended) target_.resumeThread(t);
+  target_.freeScratch(pendingCall_.retTrap, pendingCall_.scratchSize);
+
+  // 結果を埋めて callFunction を起こす。状態は呼び出し前の Stopped のまま（イベントは出さない）。
+  {
+    std::lock_guard<std::mutex> lk(callMu_);
+    pendingCall_.returned = returned;
+    pendingCall_.returnValue = retVal;
+    pendingCall_.interruptPc = interruptPc;
+    manualStop_ = false;
+    stopped_ = true;      // 呼び出し前と同じ「停止」状態へ戻す
+    pendingCall_.done = true;
+  }
+  callDoneCv_.notify_one();
+  return true;
+}
+
 // 一時ブレイクを 1 本置いて temps_ で追跡する。hw=true なら HW 実行ブレイクを試み、空き
 // デバッグレジスタが無ければソフト(INT3/BRK)へフォールバックする。呼び出し時タスクは停止/凍結済み。
 void Session::addTemp(uint64_t addr, bool hw) {
@@ -2278,6 +2391,22 @@ kern_return_t Session::onException(thread_act_t thread, exception_type_t exc,
   std::vector<uint8_t> ts(a.threadStateCount() * sizeof(natural_t), 0);
   target_.getThreadState(thread, ts.data());
   uint64_t pc = a.pc(ts.data());
+
+  // 進行中の call（疑似呼び出し）があれば最優先で処理する。戻り番地トラップ到達なら戻り値を取り、
+  // callee 内クラッシュ／ユーザ bp 命中なら中断扱い。どちらも全状態を呼び出し前へ巻き戻し、停止イベントを
+  // 出さずに「静かに再停止」する（callFunction が結果を受け取り、UI から見れば停止位置は不変）。
+  if (pendingCall_.active && resolvePendingCall(thread, exc, pc, ts)) {
+    Resume d;
+    {
+      std::unique_lock<std::mutex> lk(m_);
+      resumeCv_.wait(lk, [this] { return decision_ != Resume::None; });
+      d = decision_;
+      decision_ = Resume::None;
+    }
+    stopped_ = false;
+    applyResume(d, thread);
+    return KERN_SUCCESS;
+  }
 
   // ブレイク由来でない例外（不正アドレス参照・不正命令・算術例外など）＝クラッシュ。
   // ブレイク／ステップの張り直しロジックは通さず、停止理由を添えてそのまま止める。
@@ -2510,6 +2639,13 @@ void Session::applyResume(Resume d, thread_act_t thread) {
       }
       break;
     }
+
+    case Resume::Call:
+      // 疑似呼び出し（call コマンド）の再開。PC は既に callee へ向けてあり、戻り番地トラップも仕込み済み。
+      // ブレイク跨ぎ（uncoverBreakAtPc）は一切せず「素直に」再開する（stopPc_ は callee で、またぐ対象は無い）。
+      setStep(thread, false);
+      target_.resume();
+      break;
 
     case Resume::Detach:
       bps_.removeAll();

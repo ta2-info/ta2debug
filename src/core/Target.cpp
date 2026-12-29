@@ -321,6 +321,27 @@ bool Target::resume() {
   return true;
 }
 
+bool Target::suspendThread(thread_act_t t) { return thread_suspend(t) == KERN_SUCCESS; }
+bool Target::resumeThread(thread_act_t t)  { return thread_resume(t)  == KERN_SUCCESS; }
+
+bool Target::allocateScratch(size_t size, uint64_t& outAddr) {
+  if (task_ == 0) return false;
+  mach_vm_address_t a = 0;
+  if (mach_vm_allocate(task_, &a, size, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) return false;
+  // 戻り番地トラップを置いて実行させるので RX にする（既定は RW）。
+  if (mach_vm_protect(task_, a, size, FALSE, VM_PROT_READ | VM_PROT_EXECUTE) != KERN_SUCCESS) {
+    mach_vm_deallocate(task_, a, size);
+    return false;
+  }
+  outAddr = (uint64_t)a;
+  return true;
+}
+
+bool Target::freeScratch(uint64_t addr, size_t size) {
+  if (task_ == 0) return false;
+  return mach_vm_deallocate(task_, (mach_vm_address_t)addr, size) == KERN_SUCCESS;
+}
+
 void Target::adoptExternalSuspend() {
   if (task_ == 0) return;
   // task は既に外部（dtrace の stop() アクション）で suspend 済み。task_suspend は呼ばず、

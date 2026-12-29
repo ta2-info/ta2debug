@@ -88,6 +88,21 @@ public:
   // 停止中にレジスタへ書き込む（スレッド状態を更新して対象へ反映）。停止中のみ・成功で true。
   bool setRegister(const std::string& name, uint64_t value);
 
+  // ---- 疑似関数呼び出し（call コマンド） ----
+  // 対象プロセス内で callee(args...) を呼び、戻り値を取る（lldb/gdb の call 相当）。
+  // 停止中（例外停止。Ctrl+C 停止でないこと）のみ。引数は整数/ポインタで arch().callArgRegCount() 本まで。
+  // 仕組み: 停止スレッドの全状態を保存 → 引数配置・PC=callee・戻り番地=スクラッチ RX ページの一時トラップ →
+  // 対象スレッド以外を凍結（案A）→ 透過的に再開。戻り番地トラップ到達を onException が捕え、戻り値を読み・
+  // 全状態を呼び出し前へ復元・凍結を解除して本メソッドへ返す（UI から見えば停止位置は不変）。
+  // 戻り番地以外で止まった（callee 内クラッシュ／ユーザ bp 命中）場合は中断扱いで同様に安全に巻き戻す。
+  struct CallOutcome {
+    bool returned = false;   // true=正常にリターンした / false=中断（returnValue 無効）
+    uint64_t returnValue = 0;// 整数/ポインタ戻り値（rax / x0）
+    uint64_t stopPc = 0;     // 中断時に止まった PC（returned=false のとき）
+  };
+  bool callFunction(uint64_t callee, const std::vector<uint64_t>& args,
+                    CallOutcome& out, std::string& err);
+
   // 停止状態の参照（Stopped イベント後、メインが描画に使う）
   bool stopped() { return stopped_.load(); }
   uint64_t stopPc() { return stopPc_; }
@@ -246,9 +261,33 @@ private:
   thread_act_t firingThreadFor(const std::string& caught);
 
   // resume 決定をセットして例外スレッドを起こす
-  enum class Resume { None, Cont, Step, StepOver, StepOverHw, Detach };
+  enum class Resume { None, Cont, Step, StepOver, StepOverHw, Detach, Call };
   void decide(Resume r);
   void resumeManual(Resume r); // Ctrl+C 停止からの再開（こちらのスレッドで applyResume）
+
+  // 進行中の疑似呼び出し（call コマンド）。callFunction がセットし、onException の戻り番地トラップ到達／
+  // 中断検知で resolvePendingCall が後始末して結果を埋め、callFunction を起こす。
+  struct PendingCall {
+    bool active = false;
+    thread_act_t thread = 0;          // 呼び出しを走らせているスレッド（＝停止スレッド）
+    uint64_t retTrap = 0;             // スクラッチ上の戻り番地トラップのアドレス
+    size_t scratchSize = 0;           // スクラッチページのサイズ
+    std::vector<uint8_t> saved;       // 呼び出し前の全スレッド状態（復元用）
+    std::vector<thread_act_t> suspended; // 案A で凍結した他スレッド（復帰時に resume する）
+    // 結果（resolvePendingCall が埋め、callFunction が読む）
+    bool done = false;
+    bool returned = false;
+    uint64_t returnValue = 0;
+    uint64_t interruptPc = 0;
+  };
+  PendingCall pendingCall_;
+  std::mutex callMu_;                 // pendingCall_ の結果受け渡しを保護
+  std::condition_variable callDoneCv_;// callFunction が呼び出し完了を待つ
+  // onException 冒頭で呼ぶ。進行中の call があり、戻り番地トラップ到達／中断なら後始末して結果を埋め、
+  // callFunction を起こす。true を返したら呼び出し側（onException）は「静かに再停止」する（停止イベントは出さない）。
+  // ts は現在のスレッド状態（戻り値を復元前に読むのに使う）。
+  bool resolvePendingCall(thread_act_t thread, exception_type_t exc, uint64_t pc,
+                          const std::vector<uint8_t>& ts);
 
   EventQueue& queue_;
   Target target_;

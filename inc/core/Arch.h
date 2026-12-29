@@ -40,6 +40,8 @@ struct UnwindRegs {
 };
 // 対象メモリ読取（true=成功）。Arch はこれ経由でのみ対象に触れる（Target 非依存を保つ）。
 using MemReader = std::function<bool(uint64_t addr, void* buf, size_t len)>;
+// 対象メモリ書込（true=成功）。setupCallFrame が戻り番地の push 等で使う（Target 非依存を保つ）。
+using MemWriter = std::function<bool(uint64_t addr, const void* buf, size_t len)>;
 
 // next/auto で使う命令分類（アーキ非依存の呼び名）
 enum class InsnKind {
@@ -112,6 +114,20 @@ public:
   // 関数呼び出し直前の解析用。C 呼び出し規約の整数引数レジスタ（syscall ABI とは別物。
   // x86:rdi,rsi,rdx,rcx,r8,r9 / arm64:x0..x7）。index 範囲外は 0。
   virtual uint64_t callArgReg(const void* threadState, int index) const = 0;
+
+  // --- 疑似関数呼び出し（call コマンド。対象内で関数を呼んで戻り値を取る） ---
+  // レジスタ渡しできる整数/ポインタ引数の本数（x86:6 / arm64:8）。これを超える引数は第1弾では非対応。
+  virtual int callArgRegCount() const = 0;
+  // 整数引数レジスタ index へ書く（callArgReg の write 版）。範囲外は無視。
+  virtual void setCallArgReg(void* threadState, int index, uint64_t value) const = 0;
+  // 整数戻り値レジスタ（x86:rax / arm64:x0）。関数リターン直後に読む。
+  virtual uint64_t returnValueReg(const void* threadState) const = 0;
+  // 疑似呼び出しの足場を組む。引数は呼び出し側が setCallArgReg で配置済み。
+  //   PC=func、戻り番地=retAddr（x86 はスタックに push、arm64 は LR=x30 に設定）、
+  //   SP を ABI 整列（x86 はレッドゾーン 128B を避けて 16 整列し、push 後に entry で (SP)%16==8、
+  //   arm64 は 16 整列）。writeMem は戻り番地 push 等の対象メモリ書込。成功で true。
+  virtual bool setupCallFrame(void* threadState, uint64_t func, uint64_t retAddr,
+                              const MemWriter& writeMem) const = 0;
 
   // Objective-C の non-pointer isa から Class ポインタを取り出すマスク（objc_msgSend 注釈用）。
   // x86_64: 0x00007ffffffffff8 / arm64: 0x0000000ffffffff8（通常の arm64。arm64e は PAC で異なるが、
