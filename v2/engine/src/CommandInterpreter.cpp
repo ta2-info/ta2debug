@@ -663,7 +663,7 @@ std::vector<CommandSpec> buildTable() {
     {"atandt",  {"att"},     {"atandt"},            G::Display, "",                     N, MsgId::HelpAtandt,  0, hAtandt},
     {"baseoff", {},          {"baseoff"},           G::Display, "",                     N, MsgId::HelpBaseoff, U, hBaseoff},
     {"baseon",  {},          {"baseon"},            G::Display, "",                     N, MsgId::HelpBaseon,  U, hBaseon},
-    {"anchor",  {},          {"anchor"},            G::Display, "[expr|-]",             N, MsgId::HelpAnchor,  U | T, hAnchor},
+    {"anchor",  {},          {"anchor"},            G::Display, "[expr|auto|off]",      N, MsgId::HelpAnchor,  U | T, hAnchor},
     {"mouse",   {},          {"mouse"},             G::Display, "[on|off]",             N, MsgId::HelpMouse,   U | T, hMouse},
     {"autocmd", {},          {"autocmd"},           G::Display, "[on|off]",             MsgId::UsageAutocmd, MsgId::HelpAutocmd, U | T, hAutocmd},
     // --- その他 ---

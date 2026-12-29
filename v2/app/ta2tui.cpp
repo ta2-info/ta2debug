@@ -509,16 +509,25 @@ private:
     anchorValid_ = (dbg_.state() == RunState::Stopped) && dbg_.evalExpr(anchorExpr_, v);
     if (anchorValid_) anchorVal_ = v;
   }
-  // 逆アセンブル行のアドレス表示。anchor 優先（式±off）、無ければ baseoff（イメージ相対）、無ければ生アドレス。
+  // 逆アセンブル行のアドレス表示。優先順: 手動 anchor（式±off）＞ 手動 baseoff（イメージ相対）＞
+  // 自動関数相対（autoFuncRel_。TEXT の関数内なら func+0xNN。lldb の <+N> 相当）＞ 生アドレス。
   std::string fmtAddrDisp(uint64_t a, uint64_t imageBase) {
-    char b[48];
+    char b[80];
     if (anchorValid_) {
       if (a >= anchorVal_) snprintf(b, sizeof(b), "%s+0x%llx", anchorExpr_.c_str(), (unsigned long long)(a - anchorVal_));
       else                 snprintf(b, sizeof(b), "%s-0x%llx", anchorExpr_.c_str(), (unsigned long long)(anchorVal_ - a));
       return b;
     }
-    uint64_t disp = (baseRel_ && imageBase) ? (a - imageBase) : a;
-    snprintf(b, sizeof(b), "0x%012llx", (unsigned long long)disp);
+    if (baseRel_ && imageBase) { snprintf(b, sizeof(b), "0x%012llx", (unsigned long long)(a - imageBase)); return b; }
+    if (autoFuncRel_) { // 自動: その命令が属する関数相対（シンボルが引ける＝TEXT のコードのみ）
+      SymbolRef sr = dbg_.describe(a);
+      if (sr.hasSymbol && !sr.symbol.empty()) {
+        if (sr.symbolOffset) snprintf(b, sizeof(b), "%s+0x%llx", sr.symbol.c_str(), (unsigned long long)sr.symbolOffset);
+        else                 snprintf(b, sizeof(b), "%s", sr.symbol.c_str());
+        return b;
+      }
+    }
+    snprintf(b, sizeof(b), "0x%012llx", (unsigned long long)a);
     return b;
   }
 
@@ -527,10 +536,13 @@ private:
       case UiAction::Quit: quit_ = true; break;
       case UiAction::SetAnchor:
         if (a.text.empty()) {
-          if (anchorExpr_.empty()) status_ = tr_.tr(Msg::of(MsgId::UiAnchorNone));
-          else { refreshAnchor(); status_ = tr_.tr(Msg::of(anchorValid_ ? MsgId::UiAnchorSet : MsgId::UiAnchorUnresolved).str("expr", anchorExpr_)); }
-        } else if (a.text == "-" || a.text == "off") {
-          anchorExpr_.clear(); anchorValid_ = false; status_ = tr_.tr(Msg::of(MsgId::UiAnchorCleared));
+          if (!anchorExpr_.empty()) { refreshAnchor(); status_ = tr_.tr(Msg::of(anchorValid_ ? MsgId::UiAnchorSet : MsgId::UiAnchorUnresolved).str("expr", anchorExpr_)); }
+          else if (autoFuncRel_) status_ = tr_.tr(Msg::of(MsgId::UiAnchorAuto));
+          else status_ = tr_.tr(Msg::of(MsgId::UiAnchorNone));
+        } else if (a.text == "auto") { // 自動関数相対（既定）に戻す
+          anchorExpr_.clear(); anchorValid_ = false; autoFuncRel_ = true; status_ = tr_.tr(Msg::of(MsgId::UiAnchorAuto));
+        } else if (a.text == "-" || a.text == "off") { // 自動も手動も解除＝生アドレス
+          anchorExpr_.clear(); anchorValid_ = false; autoFuncRel_ = false; status_ = tr_.tr(Msg::of(MsgId::UiAnchorCleared));
         } else {
           anchorExpr_ = a.text; refreshAnchor();
           status_ = tr_.tr(Msg::of(anchorValid_ ? MsgId::UiAnchorSet : MsgId::UiAnchorUnresolved).str("expr", anchorExpr_));
@@ -933,6 +945,7 @@ private:
   uint64_t cursor_ = 0; // 0 = PC 追従
   bool baseRel_ = false; // 逆アセンブルのアドレスをイメージ先頭相対で表示（:baseoff）
   std::string anchorExpr_; uint64_t anchorVal_ = 0; bool anchorValid_ = false; // :anchor（式±off 表示）
+  bool autoFuncRel_ = true; // 既定 ON: TEXT の命令を関数相対 func+0xNN で表示（lldb <+N> 相当。:anchor off で解除）
   int layout_ = 0;       // 0=標準 / 1=コード広め / 2=逆アセンブルのみ / 3=レジスタ重視（l で巡回）
   std::unordered_map<RequestId, UiAction> pending_;
 
