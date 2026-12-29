@@ -534,6 +534,12 @@ private:
                          MsgId::UiKeyThread, MsgId::UiKeyCursor, MsgId::UiKeyPage, MsgId::UiKeyEsc, MsgId::UiKeyQuit })
           lines.push_back("  " + tr_.tr(Msg::of(m)));
         lines.push_back("");
+        add(MsgId::UiHelpMouseTitle);
+        for (MsgId m : { MsgId::UiMouseHelpClick, MsgId::UiMouseHelpDouble, MsgId::UiMouseHelpShift,
+                         MsgId::UiMouseHelpOption, MsgId::UiMouseHelpDrag, MsgId::UiMouseHelpWheel,
+                         MsgId::UiMouseHelpHover })
+          lines.push_back("  " + tr_.tr(Msg::of(m)));
+        lines.push_back("");
         add(MsgId::UiHelpCmdsTitle);
         auto cmds = report_.commandList(":", /*skipBatchOnly=*/true); // コマンドは : 始まり・TUI 不可の BatchOnly は除外
         lines.insert(lines.end(), cmds.begin(), cmds.end());
