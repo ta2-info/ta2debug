@@ -111,9 +111,20 @@ public:
   // タスクは凍結済みなので、後から選び直しても状態は一貫する。
   void reselectStopThread(thread_act_t t);
 
+  // ---- 疑似関数呼び出し（call コマンド）用。すべて停止中・決定者スレッドから呼ぶ ----
+  // 停止スレッドの状態を外から差し替える（呼び出し足場の設定、および呼び出し後の復元）。
+  // stopState_ を更新して対象へ反映し、stopPc_ を合わせ、クラッシュ由来フラグ(stopExc_)を落とす。
+  void setStopState(const void* buf);
+  // addr に一回限りの一時ソフトブレイクを張る（命中で onException が自動除去）。戻り番地トラップ用。
+  void armTempBreak(uint64_t addr);
+  // 未命中のまま張った一時ブレイクを外す（call 中断時。命中済みなら何もしない）。
+  void disarmTempBreak(uint64_t addr);
+  // 停止スレッドを“素直に”再開する（bp 跨ぎ等の小細工なし。PC/SP 等は setStopState で設定済み前提）。
+  void resumeForCall();
+
 private:
   // resume 決定をセットして例外スレッドを起こす
-  enum class Resume { None, Cont, Step, StepOver, Detach };
+  enum class Resume { None, Cont, Step, StepOver, Detach, Call };
   void decide(Resume r);
   void resumeManual(Resume r); // 手動停止からの再開（呼んだスレッドで applyResume）
   void applyResume(Resume r, thread_act_t thread);

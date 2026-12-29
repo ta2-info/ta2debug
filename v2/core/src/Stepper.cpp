@@ -1,5 +1,7 @@
 #include "core/Stepper.h"
 
+#include <cstring>
+
 #include "core/Disassembler.h"
 
 namespace ta2 {
@@ -216,6 +218,24 @@ void Stepper::resumeManual(Resume r) {
 void Stepper::cont()     { if (manualStop_) resumeManual(Resume::Cont);     else decide(Resume::Cont); }
 void Stepper::stepInto() { if (manualStop_) resumeManual(Resume::Step);     else decide(Resume::Step); }
 void Stepper::stepOver() { if (manualStop_) resumeManual(Resume::StepOver); else decide(Resume::StepOver); }
+void Stepper::resumeForCall() { if (manualStop_) resumeManual(Resume::Call); else decide(Resume::Call); }
+
+void Stepper::setStopState(const void* buf) {
+  if (!stopped_.load()) return;
+  std::memcpy(stopState_.data(), buf, stopState_.size());
+  target_.setThreadState(stopThread_, stopState_.data());
+  stopPc_ = target_.arch().pc(stopState_.data());
+  stopExc_ = 0; // この停止を「元のクリーンな停止」として再定義する（クラッシュ由来フラグを落とす）
+}
+
+void Stepper::armTempBreak(uint64_t addr) {
+  bps_.addSoft(addr);
+  tempValid_ = true; tempAddr_ = addr; // 一回限り（命中で onException が自動除去）
+}
+
+void Stepper::disarmTempBreak(uint64_t addr) {
+  if (tempValid_ && tempAddr_ == addr) { bps_.removeSoft(addr); tempValid_ = false; }
+}
 
 bool Stepper::setRegister(const std::string& name, uint64_t value) {
   if (!stopped_.load()) return false;
@@ -443,6 +463,13 @@ void Stepper::applyResume(Resume d, thread_act_t thread) {
   switch (d) {
     case Resume::Cont:
       stepOverBreakThenRun(false);
+      break;
+
+    // 疑似関数呼び出し: 状態は setStopState で設定済み。PC 現在地のブレイク跨ぎはしない
+    //（foo へ飛ばすだけ。元の停止位置の bp はメモリに残したまま、戻り後に setStopState で復帰）。
+    case Resume::Call:
+      setStep(thread, false);
+      target_.resume();
       break;
 
     case Resume::Step: {

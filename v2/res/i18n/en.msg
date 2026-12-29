@@ -171,6 +171,12 @@ err.mem.load_failed            = cannot write to memory
 restoretext.done               = restored {name}'s __TEXT ({n} bytes written back from the on-disk file)
 err.restoretext.no_image       = image not found: {name}
 err.restoretext.failed         = failed to restore __TEXT: {reason}
+call.result                    = {call} = {ret} ({dec})
+err.call.needs_stop            = call requires the target to be stopped
+err.call.in_progress           = a function call is already in progress
+err.call.too_many_args         = too many arguments (at most {max} in registers; stack arguments are not supported in step 1)
+err.call.setup                 = failed to set up the call (scratch allocation or stack build)
+err.call.interrupted           = call interrupted ({call}, stopped at {pc}); state restored to before the call
 nz.found                       = non-zero found: {addr} (start+{off}) = {val}  / nonzero {count} / scanned {scanned} bytes
 nz.all_zero                    = range [{start}, {end}) is all zero ({scanned} bytes)
 err.nz.range                   = end address must be greater than the start address
@@ -226,6 +232,7 @@ usage.setmem                   = usage: setmem[1/2/4/8] <expr>,<value>  /  setme
 usage.memset                   = usage: memset <expr>,<value>,<size>
 usage.file_io                  = usage: {cmd} <expr>,<size>,<path>
 usage.nz                       = usage: nz <start>,<end>  or  nz <start>,+<size>  (find any non-zero byte)
+usage.call                     = usage: call <func>(<arg>, ...)  (call a function in the target; integer/pointer args and return only)
 usage.dis_batch                = usage: dis <expr> [count]
 
 # ---- help.group.* ----
@@ -275,6 +282,7 @@ help.cmd.nz                    = find any non-zero byte in a range (<start>,<end
 help.cmd.wf                    = dump memory to a file
 help.cmd.rf                    = load a file into memory
 help.cmd.restoretext           = restore the __TEXT segment from the on-disk executable (default: main executable; undoes self-modification/patches)
+help.cmd.call                  = call a function in the target: call foo(1, 0x2a). Integer/pointer args and return only; stopped only
 help.cmd.ann                   = name an address (then usable via :b <name> / in expressions; also shown in output)
 help.cmd.memo                  = attach a memo to an address (empty memo removes it)
 help.cmd.unann                 = remove an annotation

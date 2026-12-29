@@ -195,6 +195,12 @@ TA2_MSG(ErrMemLoadFailed,         "err.mem.load_failed",           "メモリへ
 TA2_MSG(RestoreTextDone,          "restoretext.done",              "{name} の __TEXT を復元しました（{n} バイトをディスクのファイルから書き戻し）")
 TA2_MSG(ErrRestoreTextNoImage,    "err.restoretext.no_image",      "イメージが見つかりません: {name}")
 TA2_MSG(ErrRestoreTextFailed,     "err.restoretext.failed",        "__TEXT 復元に失敗: {reason}")
+TA2_MSG(CallResult,               "call.result",                   "{call} = {ret} ({dec})")
+TA2_MSG(ErrCallNeedsStop,         "err.call.needs_stop",           "call は停止中のみ使えます")
+TA2_MSG(ErrCallInProgress,        "err.call.in_progress",          "関数呼び出しの実行中です")
+TA2_MSG(ErrCallTooManyArgs,       "err.call.too_many_args",        "引数が多すぎます（レジスタ渡しは最大 {max} 個。第1弾はスタック渡し非対応）")
+TA2_MSG(ErrCallSetup,             "err.call.setup",                "呼び出しの準備に失敗しました（スクラッチ確保またはスタック構築）")
+TA2_MSG(ErrCallInterrupted,       "err.call.interrupted",          "呼び出しが中断されました（{call}、{pc} で停止）。状態は呼び出し前へ復元しました")
 TA2_MSG(NzFound,                  "nz.found",                      "0 以外を発見: {addr} (開始+{off}) = {val}  ／ 非0 {count} / 走査 {scanned} バイト")
 TA2_MSG(NzAllZero,                "nz.all_zero",                   "範囲 [{start}, {end}) の {scanned} バイトは全て 0")
 TA2_MSG(ErrNzRange,               "err.nz.range",                  "終了アドレスは開始アドレスより後にしてください")
@@ -249,6 +255,7 @@ TA2_MSG(UsageSetmem,              "usage.setmem",                  "使い方: s
 TA2_MSG(UsageMemset,              "usage.memset",                  "使い方: memset <式>,<値>,<サイズ>")
 TA2_MSG(UsageFileIo,              "usage.file_io",                 "使い方: {cmd} <式>,<サイズ>,<パス>")
 TA2_MSG(UsageNz,                  "usage.nz",                      "使い方: nz <開始>,<終了>  または  nz <開始>,+<サイズ>（0 以外のバイトを探す）")
+TA2_MSG(UsageCall,                "usage.call",                    "使い方: call <関数式>(<引数式>, …)（対象内で関数を呼ぶ。整数/ポインタ引数・戻り値のみ）")
 TA2_MSG(UsageDisBatch,            "usage.dis_batch",               "使い方: dis <式> [個数]")
 
 // --- help.group.* / help.cmd.*（CommandSpec::help。コマンド表から生成するヘルプの 1 行説明） ---
@@ -298,6 +305,7 @@ TA2_MSG(HelpNz,                   "help.cmd.nz",                   "範囲に 0 
 TA2_MSG(HelpWf,                   "help.cmd.wf",                   "メモリをファイルへ書出")
 TA2_MSG(HelpRf,                   "help.cmd.rf",                   "ファイルをメモリへ")
 TA2_MSG(HelpRestoretext,          "help.cmd.restoretext",          "__TEXT セグメントをディスクの実行ファイルから復元（省略=主実行ファイル。自己書換/パッチを元に戻す）")
+TA2_MSG(HelpCall,                 "help.cmd.call",                 "対象プロセス内で関数を呼ぶ: call foo(1, 0x2a)。整数/ポインタ引数と戻り値のみ。停止中のみ")
 TA2_MSG(HelpAnn,                  "help.cmd.ann",                  "そのアドレスに名前を付ける（以降 :b <名前> / 式で引ける・表示にも出る）")
 TA2_MSG(HelpMemo,                 "help.cmd.memo",                 "そのアドレスにメモを付ける（空メモで削除）")
 TA2_MSG(HelpUnann,                "help.cmd.unann",                "注釈を削除")

@@ -168,12 +168,16 @@ void Debugger::handleItem(InboxItem& item) {
 void Debugger::handleCommand(RequestId id, Command& c) {
   // 非同期ジョブ（シンボル探索）実行中は次のコマンドを受けない（対象状態を同時に触らない）。
   if (jobs_.running()) { finishErr(id, Msg::of(MsgId::ErrJobBusy)); return; }
+  // 疑似関数呼び出しの進行中は他コマンドを受けない（透過実行中で対象を触れない）。
+  if (pendingCall_.active) { finishErr(id, Msg::of(MsgId::ErrCallInProgress)); return; }
   // コマンド実行前のこの境界で、イメージ一覧とユーザ注釈を最新化する（v1 runCommand 冒頭）。
   refreshLocked();
   std::visit([this, id](auto& x) { exec(id, x); }, c);
 }
 
 void Debugger::handleRawStop(const RawStop& raw) {
+  // 疑似関数呼び出し中なら、この停止は call の戻り（または中断）。消費して状態を復元し、通常処理はしない。
+  if (pendingCall_.active) { if (resolvePendingCall()) return; }
   StopProcessor::Outcome o = stops_.process(raw);
   // 名前で予約したブレイク（未ロードのライブラリのシンボル／注釈名）も、イメージが増えたこの停止で張れたら張る。
   // StopProcessor は評価器を持たないのでここ（評価器を持つ Debugger）で行う。dlopen 内部停止でも張る
@@ -446,6 +450,41 @@ int Debugger::applyAutocmdCommands() {
     }
   }
   return total;
+}
+
+// 疑似関数呼び出しの決着。戻り番地トラップ到達=戻り値を finish、それ以外の停止=中断して finishErr。
+// どちらも呼び出し前の状態へ復元し、止めた他スレッドを戻し、スクラッチを解放する。消費したら true。
+bool Debugger::resolvePendingCall() {
+  if (!pendingCall_.active) return false;
+  Arch& a = session_.target().arch();
+  thread_act_t T = pendingCall_.thread;
+  uint64_t pc = session_.stepper().stopPc();
+  bool atReturn = (session_.stepper().stopThread() == T && pc == pendingCall_.retTrap);
+
+  CommandResult r;
+  if (atReturn) {
+    uint64_t ret = a.returnValueReg(session_.stepper().stopState().data()); // 復元前に読む（rax/x0）
+    r.ok = true; r.value = ret;
+    r.message = Msg::of(MsgId::CallResult).str("call", pendingCall_.label)
+                    .hex("ret", ret).num("dec", (int64_t)ret);
+  } else {
+    r.ok = false;
+    r.message = Msg::of(MsgId::ErrCallInterrupted).str("call", pendingCall_.label).hex("pc", pc);
+  }
+  // 後片付け（命中済みならトラップは onException が除去済み。未命中なら外す）。
+  session_.stepper().disarmTempBreak(pendingCall_.retTrap);
+  // 呼び出し前の全レジスタへ復元（PC 含む。stopExc_ もクリア＝元のクリーンな停止へ戻す）。
+  session_.stepper().setStopState(pendingCall_.saved.data());
+  // 止めた他スレッドを戻す（タスクは停止中なので実際に走り出すのは次の cont から）。
+  for (thread_act_t t : pendingCall_.suspended) session_.target().resumeThread(t);
+  session_.target().freeScratch(pendingCall_.retTrap, pendingCall_.scratchSize);
+
+  RequestId reqId = pendingCall_.request;
+  pendingCall_ = PendingCall{};
+  // 状態は呼び出し前から Stopped のまま・stopInfo_ も元のまま。新たな停止イベントは出さない
+  //（ユーザから見れば元の停止位置のまま、call の結果だけが返る）。
+  finish(reqId, std::move(r));
+  return true;
 }
 
 // autocmd の文脈で parseOnly が捕獲した Command をその場で同期実行する。

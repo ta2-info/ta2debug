@@ -777,6 +777,7 @@ J toolsList() {
   addTool(tools, "set_syntax", "Set disassembly syntax to 'intel' or 'att' (x86 only).", schemaOf({{"syntax","string","'intel' or 'att'.",true}}));
   addTool(tools, "set_autocmd", "Enable/disable auto-applying commands/<UUID>.ta2cmd when a dylib loads (default on). Returns ok + state.", schemaOf({{"enabled","boolean","true=enable, false=disable.",true}}));
   addTool(tools, "restore_text", "Restore an image's __TEXT segment from the on-disk executable file (undoes self-modification/patches). image empty = main executable.", schemaOf({{"image","string","Image name (empty = main executable).",false}}));
+  addTool(tools, "call", "Call a function in the target and return its value (rax/x0). Integer/pointer args and return only; stopped only. Other threads are frozen during the call; Ctrl+C-equivalent interrupt rolls back. expr like 'foo(1, 0x2a)'.", schemaOf({{"expr","string","Call expression: func(arg, ...). func and args are address/integer expressions.",true}}));
 
   // 汎用
   addTool(tools, "exec", "Escape hatch: run one raw ta2debug command line and return its plain text. Use list_commands to discover commands.",
@@ -1061,6 +1062,12 @@ bool handleToolCall(McpEngine& eng, const J& params, J& out) {
   if (name == "restore_text") {
     std::string img = aStr(args, "image"); // 空=主実行ファイル
     McpEngine::Exec e = eng.execCmd(img.empty() ? std::string("restoretext") : ("restoretext " + img));
+    out = e.ok ? toolJson(okResult(eng, e)) : toolErr(e.error.empty() ? "failed" : e.error); return true;
+  }
+  if (name == "call") {
+    std::string expr = aStr(args, "expr");
+    if (expr.empty()) { out = toolErr("call requires 'expr'"); return true; }
+    McpEngine::Exec e = eng.execCmd("call " + expr);
     out = e.ok ? toolJson(okResult(eng, e)) : toolErr(e.error.empty() ? "failed" : e.error); return true;
   }
 

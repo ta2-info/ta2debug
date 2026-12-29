@@ -427,6 +427,79 @@ void Debugger::exec(RequestId id, cmd::RestoreText& c) {
   finish(id, std::move(r));
 }
 
+void Debugger::exec(RequestId id, cmd::Call& c) {
+  if (!session_.isAttached()) { finishErr(id, Msg::of(MsgId::ErrNeedAttach)); return; }
+  if (!stoppedLocked())        { finishErr(id, Msg::of(MsgId::ErrCallNeedsStop)); return; }
+  if (pendingCall_.active)     { finishErr(id, Msg::of(MsgId::ErrCallInProgress)); return; }
+
+  Arch& a = session_.target().arch();
+  if ((int)c.args.size() > a.callArgRegCount()) {
+    finishErr(id, Msg::of(MsgId::ErrCallTooManyArgs).num("max", a.callArgRegCount())); return;
+  }
+  // 関数アドレスと各引数をその場で同期評価する（式・シンボル・$reg が使える）。
+  uint64_t func = 0; Msg eerr;
+  if (!evalSync(c.callee, func, eerr)) { finishErr(id, exprError(eerr)); return; }
+  std::vector<uint64_t> argv; argv.reserve(c.args.size());
+  for (auto& as : c.args) {
+    uint64_t v = 0; Msg e;
+    if (!evalSync(as, v, e)) { finishErr(id, exprError(e)); return; }
+    argv.push_back(v);
+  }
+
+  thread_act_t T = session_.stepper().stopThread();
+  if (T == 0) { finishErr(id, Msg::of(MsgId::ErrCallNeedsStop)); return; }
+  std::vector<uint8_t> saved = session_.stepper().stopState(); // 復元用コピー（＝呼び出し前の全レジスタ）
+
+  // 戻り番地トラップ（スクラッチ 1 ページ。実行権付き）。
+  const size_t kScratch = 0x1000;
+  uint64_t retTrap = 0;
+  if (!session_.target().allocateScratch(kScratch, retTrap)) {
+    finishErr(id, Msg::of(MsgId::ErrCallSetup)); return;
+  }
+  session_.stepper().armTempBreak(retTrap);
+
+  // 呼び出し足場: 引数レジスタ → PC=func・戻り番地=retTrap・スタック整列。
+  std::vector<uint8_t> frame = saved; // 同じ大きさ
+  for (size_t i = 0; i < argv.size(); i++) a.setCallArgReg(frame.data(), (int)i, argv[i]);
+  auto writeMem = [this](uint64_t addr, const void* buf, size_t n) {
+    return session_.target().writeMemory(addr, buf, n);
+  };
+  if (!a.setupCallFrame(frame.data(), func, retTrap, writeMem)) {
+    session_.stepper().disarmTempBreak(retTrap);
+    session_.target().freeScratch(retTrap, kScratch);
+    finishErr(id, Msg::of(MsgId::ErrCallSetup)); return;
+  }
+
+  // 案A: 対象スレッド以外を凍結（レース回避。ロック保持スレッドを止めると foo がデッドロックし得る
+  // → その場合はユーザが Ctrl+C で中断でき、状態は安全に巻き戻る）。
+  std::vector<thread_act_t> suspended;
+  for (thread_act_t t : session_.target().threads())
+    if (t != T && session_.target().suspendThread(t)) suspended.push_back(t);
+
+  // 表示用ラベル "foo(0x1, 0x2)"。
+  std::string label = c.callee.expr() + "(";
+  for (size_t i = 0; i < argv.size(); i++) {
+    if (i) label += ", ";
+    char b[32]; snprintf(b, sizeof(b), "0x%llx", (unsigned long long)argv[i]); label += b;
+  }
+  label += ")";
+
+  pendingCall_ = PendingCall{};
+  pendingCall_.active = true;
+  pendingCall_.request = id;
+  pendingCall_.thread = T;
+  pendingCall_.retTrap = retTrap;
+  pendingCall_.scratchSize = kScratch;
+  pendingCall_.saved = std::move(saved);
+  pendingCall_.suspended = std::move(suspended);
+  pendingCall_.label = std::move(label);
+
+  // 状態は Stopped のまま（透過実行）。T を foo へ飛ばして“素直に”再開する。
+  // finish は戻り番地トラップ到達（または異常停止）時に resolvePendingCall が行う。
+  session_.stepper().setStopState(frame.data());
+  session_.stepper().resumeForCall();
+}
+
 void Debugger::exec(RequestId id, cmd::ScanNonZero& c) {
   if (!session_.isAttached()) { finishErr(id, Msg::of(MsgId::ErrNeedAttach)); return; }
   // 第2引数（サイズ or 終了アドレス）は先にその場で解釈し、開始アドレス式だけ非同期評価する。

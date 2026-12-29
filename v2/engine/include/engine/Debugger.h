@@ -206,6 +206,7 @@ private:
   void exec(RequestId id, cmd::SetDisasmSyntax& c);
   void exec(RequestId id, cmd::ScanNonZero& c);
   void exec(RequestId id, cmd::RestoreText& c);
+  void exec(RequestId id, cmd::Call& c);
 
   EngineOptions opts_;
   // メンバの並び = 生成順。inbox_ は session_（SessionSink& を握る）より先、サービスは session_ の後。
@@ -231,6 +232,22 @@ private:
   size_t pendingNameImgCount_ = 0;     // 直近に再評価したときのイメージ数（増えた時だけ再評価）
   std::atomic<bool> autocmd_{true};    // dylib ロード時 commands/<UUID>.ta2cmd 自動適用（opts_.autocmd 初期値・:autocmd 切替）
   std::set<std::string> autocmdSeen_;  // 適用済みイメージ UUID（二重適用防止。新セッションで clear）
+  // 疑似関数呼び出し（call コマンド）の進行中状態。戻り番地トラップ到達（または異常停止）で決着する。
+  struct PendingCall {
+    bool active = false;
+    RequestId request = 0;
+    thread_act_t thread = 0;              // 呼び出しに使う停止スレッド
+    uint64_t retTrap = 0;                 // スクラッチ戻り番地（命中で完了）
+    size_t scratchSize = 0;               // スクラッチページの大きさ（解放用）
+    std::vector<uint8_t> saved;           // 呼び出し前のスレッド状態（完了・中断時に復元）
+    std::vector<thread_act_t> suspended;  // call 中に止めた他スレッド（決着時に再開）
+    std::string label;                    // 表示用 "foo(1, 2)"
+  };
+  PendingCall pendingCall_;
+  // 戻り番地トラップ到達=戻り値を返して finish、それ以外の停止=中断して finishErr。どちらも状態を復元する。
+  // 決着できたら true（この停止は消費済み＝通常の停止処理をスキップ）。
+  bool resolvePendingCall();
+
   std::function<bool(const std::string&)> autocmdHook_; // 任意コマンド適用フック（フロントが parseOnly→execInline）
   bool inAutocmd_ = false;             // autocmd 適用中（evalThen を強制同期にする＝cont 前に張り切る）
   CommandResult autocmdLast_;          // execInline 中の最後の exec 結果（finish(kAutocmdRequest) が捕獲）

@@ -207,6 +207,28 @@ public:
       default: return 0;
     }
   }
+  int callArgRegCount() const override { return 6; }
+  void setCallArgReg(void* ts, int i, uint64_t v) const override {
+    auto* s = mut(ts);
+    switch (i) {
+      case 0: s->__rdi = v; break; case 1: s->__rsi = v; break; case 2: s->__rdx = v; break;
+      case 3: s->__rcx = v; break; case 4: s->__r8  = v; break; case 5: s->__r9  = v; break;
+      default: break;
+    }
+  }
+  uint64_t returnValueReg(const void* ts) const override { return cst(ts)->__rax; }
+  bool setupCallFrame(void* ts, uint64_t func, uint64_t retAddr, const MemWriter& writeMem) const override {
+    auto* s = mut(ts);
+    // レッドゾーン(128B)を避け、戻り番地 push 後に entry で (rsp)%16==8 になるよう整列する。
+    // call 直前は rsp%16==0 が ABI 要件 → push で 8 引かれ、entry では rsp%16==8。
+    uint64_t sp = s->__rsp - 128;            // レッドゾーン回避
+    sp &= ~0xFULL;                           // 16 整列（この時点が「call 直前」に相当）
+    sp -= 8;                                 // 戻り番地を積む
+    if (!writeMem(sp, &retAddr, sizeof(retAddr))) return false;
+    s->__rsp = sp;
+    s->__rip = func;
+    return true;
+  }
   uint64_t objcIsaMask() const override { return 0x00007ffffffffff8ULL; }
 
   const char* threadStateFlavorName(uint32_t f) const override {

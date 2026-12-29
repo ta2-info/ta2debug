@@ -58,6 +58,9 @@ struct Describe { AddrSpec at; };                    // :sym。value + where
 struct Examine  { AddrSpec at; std::string spec; int classicBytes = 64; };
 struct SetDisasmSyntax { bool intel = false; };
 struct RestoreText { std::string image; };           // restoretext [イメージ名]（空=主実行ファイル）。__TEXT をディスクから復元
+// call <関数式>(<引数式>, …): 対象内で関数を呼び、戻り値（rax/x0）を value に返す。
+// 第1弾は整数/ポインタ引数（x86:6/arm64:8 本まで）と整数/ポインタ戻り値のみ。停止中のみ。
+struct Call { AddrSpec callee; std::vector<AddrSpec> args; };
 // nz: 範囲に 0 以外のバイトがあるか探す。second は sizeMode ならサイズ、そうでなければ終了アドレス。
 struct ScanNonZero { AddrSpec at; AddrSpec second; bool sizeMode = false; };
 
@@ -72,7 +75,7 @@ using Command = std::variant<
   cmd::SetAnnotation, cmd::RemoveAnnotation, cmd::AutoAnnotate, cmd::SetDefaultLib,
   cmd::SyscallWatch, cmd::SyscallWatchOff, cmd::SyscallStop, cmd::SyscallStopOff,
   cmd::Evaluate, cmd::Describe, cmd::Examine, cmd::SetDisasmSyntax, cmd::ScanNonZero,
-  cmd::RestoreText>;
+  cmd::RestoreText, cmd::Call>;
 
 } // namespace engine
 } // namespace ta2

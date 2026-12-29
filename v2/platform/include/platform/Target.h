@@ -60,6 +60,14 @@ public:
   // スレッド一覧（mach の thread_act_t）
   std::vector<thread_act_t> threads();
 
+  // 個別スレッドの一時停止/再開（疑似関数呼び出し中に対象スレッド以外を凍結する）。
+  bool suspendThread(thread_act_t t);
+  bool resumeThread(thread_act_t t);
+
+  // 対象プロセス内にスクラッチページを確保/解放（疑似呼び出しの戻り番地トラップ用。RX 実行可）。
+  bool allocateScratch(size_t size, uint64_t& outAddr);
+  bool freeScratch(uint64_t addr, size_t size);
+
   // スレッド状態（バッファは arch().threadStateCount()*sizeof(natural_t) バイト）
   bool getThreadState(thread_act_t t, void* buf);
   // ベクタ/浮動小数レジスタの状態を取得（out は適切なサイズへ確保される）。未対応アーキ・失敗で false。

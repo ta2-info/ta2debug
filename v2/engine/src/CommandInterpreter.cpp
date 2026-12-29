@@ -431,6 +431,31 @@ ParseResult hRestoreText(Ctx c) {
   return posted(c, r);
 }
 
+// call <関数式>(<引数式>, …)。対象内で関数を呼び、戻り値を返す。
+ParseResult hCall(Ctx c) {
+  std::string s = trimStr(c.arg);
+  size_t lp = s.find('(');
+  if (lp == std::string::npos || s.empty() || s.back() != ')') return usage(c);
+  std::string callee = trimStr(s.substr(0, lp));
+  if (callee.empty()) return usage(c);
+  std::string inside = trimStr(s.substr(lp + 1, s.size() - lp - 2));
+  cmd::Call call;
+  call.callee = AddrSpec(callee);
+  // 引数を top-level カンマで分割（括弧の深さを見る。空 "()" は引数なし）。
+  if (!inside.empty()) {
+    std::string cur; int depth = 0;
+    auto flush = [&]() { std::string a = trimStr(cur); if (!a.empty()) call.args.push_back(AddrSpec(a)); cur.clear(); };
+    for (char ch : inside) {
+      if (ch == '(') depth++;
+      else if (ch == ')') depth--;
+      if (ch == ',' && depth == 0) { flush(); continue; }
+      cur.push_back(ch);
+    }
+    flush();
+  }
+  return posted(c, call);
+}
+
 // ---- syscall ----
 
 // "list [語|mach[:語]]" なら有効名の一覧（監視の有無・attach の有無に関係なく使える）。
@@ -533,6 +558,7 @@ std::vector<CommandSpec> buildTable() {
     {"wf",      {},          {"wf"},                G::Modify, "<expr>,<size expr>,<path>", MsgId::UsageFileIo, MsgId::HelpWf, A | T, hFileIo},
     {"rf",      {},          {"rf"},                G::Modify, "<expr>,<size expr>,<path>", MsgId::UsageFileIo, MsgId::HelpRf, A | T, hFileIo},
     {"restoretext", {"rtext"}, {"restoretext", "rtext"}, G::Modify, "[image]",            N, MsgId::HelpRestoretext, A | T, hRestoreText},
+    {"call",    {},          {"call"},              G::Inspect, "<func>(<arg>, …)",       MsgId::UsageCall, MsgId::HelpCall, A | S | T, hCall},
     // --- 注釈 ---
     {"ann",     {},          {"ann"},               G::Annotation, "<expr>,<name>[,<memo>]", MsgId::UsageAnn, MsgId::HelpAnn, A | T, hAnn},
     {"memo",    {},          {"memo"},              G::Annotation, "<expr>,<memo>",     MsgId::UsageMemo, MsgId::HelpMemo, A | T, hMemo},
