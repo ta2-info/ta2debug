@@ -149,7 +149,13 @@ private:
   }
   void mouseUp(int col, int row, int mods) {
     if (!selecting_) return; selecting_ = false;
-    if (!selMoved_) { onDisasmClick(row, downMods_ | mods); return; } // ドラッグ無し＝クリック（押下＋解放の修飾を合成）
+    if (!selMoved_) { // ドラッグ無し＝クリック（押下＋解放の修飾を合成）
+      if (cmdMode_ && row == term_.rows() - 1) { // コマンド入力行クリック→テキストカーソルをその桁へ（先頭 ":" は col0）
+        int idx = col - 1; if (idx < 0) idx = 0; if (idx > (int)cmdline_.size()) idx = (int)cmdline_.size();
+        cmdCursor_ = idx; return;
+      }
+      onDisasmClick(row, downMods_ | mods); return;
+    }
     selR1_ = row; selC1_ = col;
     term_.setSelection(selR0_, selC0_, selR1_, selC1_, (downMods_ & 8) != 0); // 確定後も範囲を見せたまま（次の押下で消える）
     std::string sel = term_.copySelection();
@@ -194,7 +200,7 @@ private:
     if (!overlay_.empty()) { overlayKey(c); return; }
     if (cmdMode_) { cmdKey(c); return; }
     switch (c) {
-      case ':': cmdMode_ = true; cmdline_.clear(); status_.clear(); break;
+      case ':': cmdMode_ = true; cmdline_.clear(); cmdCursor_ = 0; status_.clear(); break;
       case 'q': quit_ = true; break;
       // TUI では継続・ステップは単一キー（c/s/n はコマンド表で BatchOnly）。エンジンへ直接 post する。
       case 's': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dbg_.post(cmd::StepInto{}); } break;
@@ -328,11 +334,17 @@ private:
     }
   }
   void cmdKey(int c) {
-    if (c == '\r' || c == '\n') { cmdMode_ = false; std::string l = cmdline_; cmdline_.clear(); runLine(l); }
-    else if (c == KeyEsc) { cmdMode_ = false; cmdline_.clear(); }
-    else if (c == 127 || c == 8) { if (!cmdline_.empty()) cmdline_.pop_back(); }
-    else if (c == '\t') { auto comp = CommandInterpreter::complete(cmdline_, FrontEndKind::Tui); if (!comp.replacement.empty()) cmdline_ = comp.replacement; }
-    else if (c >= 0x20 && c < 0x7f) cmdline_ += (char)c;
+    int n = (int)cmdline_.size();
+    if (cmdCursor_ > n) cmdCursor_ = n; if (cmdCursor_ < 0) cmdCursor_ = 0; // 念のため範囲内へ
+    if (c == '\r' || c == '\n') { cmdMode_ = false; std::string l = cmdline_; cmdline_.clear(); cmdCursor_ = 0; runLine(l); }
+    else if (c == KeyEsc) { cmdMode_ = false; cmdline_.clear(); cmdCursor_ = 0; }
+    else if (c == 127 || c == 8) { if (cmdCursor_ > 0) { cmdline_.erase(cmdCursor_ - 1, 1); cmdCursor_--; } } // カーソル直前を削除
+    else if (c == '\t') { auto comp = CommandInterpreter::complete(cmdline_, FrontEndKind::Tui); if (!comp.replacement.empty()) { cmdline_ = comp.replacement; cmdCursor_ = (int)cmdline_.size(); } }
+    else if (c == KeyLeft)  { if (cmdCursor_ > 0) cmdCursor_--; }
+    else if (c == KeyRight) { if (cmdCursor_ < n) cmdCursor_++; }
+    else if (c == 1 /*C-a*/) { cmdCursor_ = 0; }   // 行頭
+    else if (c == 5 /*C-e*/) { cmdCursor_ = n; }   // 行末
+    else if (c >= 0x20 && c < 0x7f) { cmdline_.insert(cmdline_.begin() + cmdCursor_, (char)c); cmdCursor_++; } // カーソル位置に挿入
   }
   void overlayKey(int c) {
     int avail = term_.rows() - 2;
@@ -345,7 +357,7 @@ private:
       case 'b': case 2 /*C-b*/: overlayTop_ = std::max(0, overlayTop_ - avail); break;
       case 'g': overlayTop_ = 0; break;
       case 'G': overlayTop_ = maxTop; break;
-      case ':': overlay_.clear(); overlayTop_ = 0; cmdMode_ = true; cmdline_.clear(); break;
+      case ':': overlay_.clear(); overlayTop_ = 0; cmdMode_ = true; cmdline_.clear(); cmdCursor_ = 0; break;
       default: break;
     }
   }
@@ -787,7 +799,13 @@ private:
     JobStatus js = dbg_.job();
     if (js.showing) // 重い全イメージ探索中は進捗＋ESC 中止を出す（UI は固まらない）
       line = "\x1b[33m" + tr_.tr(Msg::of(MsgId::UiSearchProgress).num("done", js.done).num("total", js.total)) + "\x1b[0m";
-    else line = cmdMode_ ? (":" + cmdline_ + "\x1b[7m \x1b[0m") : status_;
+    else if (cmdMode_) { // ":" ＋ cmdline。カーソル位置のセルを反転（末尾なら空白を反転）
+      int cur = cmdCursor_; if (cur < 0) cur = 0; if (cur > (int)cmdline_.size()) cur = (int)cmdline_.size();
+      std::string before = cmdline_.substr(0, cur);
+      std::string at = (cur < (int)cmdline_.size()) ? cmdline_.substr(cur, 1) : " ";
+      std::string after = (cur < (int)cmdline_.size()) ? cmdline_.substr(cur + 1) : "";
+      line = ":" + before + "\x1b[7m" + at + "\x1b[0m" + after;
+    } else line = status_;
     term_.putAt(0, rows - 1, ui::fitWidth(line, cols));
   }
 
@@ -823,6 +841,7 @@ private:
 
   bool quit_ = false, cmdMode_ = false;
   std::string cmdline_, status_;
+  int cmdCursor_ = 0; // コマンド入力のテキストカーソル位置（cmdline_ への挿入添字 0..len）
   std::vector<std::string> overlay_; int overlayTop_ = 0;
   uint64_t cursor_ = 0; // 0 = PC 追従
   bool baseRel_ = false; // 逆アセンブルのアドレスをイメージ先頭相対で表示（:baseoff）
