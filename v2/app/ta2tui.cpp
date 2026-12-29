@@ -191,36 +191,43 @@ private:
       status_ = tr_.tr(Msg::of(MsgId::UiCopied).num("n", (int64_t)sel.size())); } }
   }
 
-  // クリック（修飾で分岐）:
-  //   無修飾 … カーソル下（下線中）の語をクリップボードへコピー。同一行 400ms 以内の再クリック＝
-  //            ダブルクリックは、逆アセ行ならその行にブレイクをトグル。
-  //   Shift  … 逆アセ行（call 行なら呼び出し先）にブレイクをトグル。
-  //   Option … 逆アセ行（call 行なら呼び出し先）へジャンプ（カーソルを移動）。
+  // この画面行に紐づくアドレスを返す（逆アセ命令行＝rowAddr_ / backtrace フレーム行＝rowFrameAddr_）。
+  bool rowAddress(int row, uint64_t& out) const {
+    auto it = rowAddr_.find(row); if (it != rowAddr_.end()) { out = it->second; return true; }
+    auto ft = rowFrameAddr_.find(row); if (ft != rowFrameAddr_.end()) { out = ft->second; return true; }
+    return false;
+  }
+
+  // クリック（修飾で分岐）。対象は逆アセ命令行と backtrace フレーム行（いずれもアドレスを持つ）:
+  //   無修飾 … カーソル下（下線中）の語をコピー。同一行 400ms 以内の再クリック＝ダブルクリックは bp トグル。
+  //   Shift  … その行（逆アセ call 行なら呼び出し先）にブレイクをトグル。
+  //   Option … その行（逆アセ call 行なら呼び出し先）へジャンプ（カーソルを移動）。
   void onDisasmClick(int row, int col, int mods) {
     if (!(mode_ == Mode::Normal && overlay_.empty() && !cmdMode_)) return;
     if (dbg_.state() != RunState::Stopped) return;
-    if (mods & (4 | 8)) { // Shift / Option は逆アセ行アドレスが対象（命令行以外は無視）
-      auto it = rowAddr_.find(row); if (it == rowAddr_.end()) return;
-      uint64_t lineAddr = it->second;
+    if (mods & (4 | 8)) { // Shift / Option はアドレスを持つ行が対象（逆アセ命令 / backtrace フレーム）
+      uint64_t lineAddr = 0; if (!rowAddress(row, lineAddr)) return;
       auto st = rowSymAddr_.find(row);
-      uint64_t symAddr = (st != rowSymAddr_.end()) ? st->second : lineAddr; // call 行なら呼び出し先
+      uint64_t symAddr = (st != rowSymAddr_.end()) ? st->second : lineAddr; // 逆アセ call 行なら呼び出し先、他は行自身
       if (mods & 8) { // Option: ジャンプ（追従解除してそのアドレスへ）
         cursor_ = symAddr;
-        auto d = rowSymDesc_.find(row); std::string where = (d != rowSymDesc_.end() && !d->second.empty()) ? d->second : fmtHex(symAddr);
+        auto d = rowSymDesc_.find(row);
+        std::string where = (d != rowSymDesc_.end() && !d->second.empty()) ? d->second : formatDescribe(dbg_.describe(symAddr));
+        if (where.empty()) where = fmtHex(symAddr);
         status_ = tr_.tr(Msg::of(MsgId::UiMouseJump).str("where", where));
-      } else {       // Shift: 呼び出し先/行にブレイクをトグル（表示は動かさない）
+      } else {       // Shift: ブレイクをトグル（表示は動かさない）
         dbg_.post(cmd::ToggleBreakpointAt{symAddr});
       }
       return;
     }
-    // 無修飾: ダブルクリックは逆アセ行にブレイクをトグル。シングルはカーソル下の語をコピー。
+    // 無修飾: ダブルクリックはその行（逆アセ/フレーム）にブレイクをトグル。シングルはカーソル下の語をコピー。
     auto now = std::chrono::steady_clock::now();
     bool dbl = (row == lastClickRow_) &&
                std::chrono::duration_cast<std::chrono::milliseconds>(now - lastClickAt_).count() < 400;
     lastClickAt_ = now; lastClickRow_ = row;
     if (dbl) {
       lastClickRow_ = -1;
-      auto it = rowAddr_.find(row); if (it != rowAddr_.end()) dbg_.post(cmd::ToggleBreakpointAt{it->second});
+      uint64_t a = 0; if (rowAddress(row, a)) dbg_.post(cmd::ToggleBreakpointAt{a});
       return;
     }
     // シングルクリック: カーソル直下（＝下線中）の語をクリップボードへ。どの枠でも可。
@@ -695,7 +702,7 @@ private:
     // 関数見出し・ソース行も 1 行と数えて枠の高さ h で打ち切る（withSource + maxRows）。
     DisasmOptions o; o.withSource = true; o.maxRows = h;
     DisasmResult dr = dbg_.disassemble(viewTop(), h, o, viewThread_);
-    rowAddr_.clear(); rowSymAddr_.clear(); rowSymDesc_.clear();
+    rowAddr_.clear(); rowSymAddr_.clear(); rowSymDesc_.clear(); rowFrameAddr_.clear(); // 毎フレーム作り直し（backtrace 分も）
     int y = 0;
     std::string lastSrc; // 直前に出したソース行（重複抑制）
     for (const auto& l : dr.lines) {
@@ -836,8 +843,10 @@ private:
     }
     term_.putAt(0, top, "\x1b[2m" + ui::fitWidth(title, cols) + "\x1b[0m");
     int y = 1;
-    for (int fi = btTop_; fi < (int)frames.size() && y < h; fi++, y++)
+    for (int fi = btTop_; fi < (int)frames.size() && y < h; fi++, y++) {
       term_.putAt(0, top + y, ui::fitWidth("  " + report_.frame(frames[fi]), cols));
+      rowFrameAddr_[top + y] = frames[fi].pc; // この画面行＝このフレーム PC（Shift/Option/ダブルクリック対象）
+    }
     for (; y < h; y++) term_.clearLine(top + y);
     return top + h;
   }
@@ -908,7 +917,8 @@ private:
   std::vector<SymbolEntry> symsAll_; std::vector<const SymbolEntry*> symsHits_;
   std::string symsImage_, symsFilter_; bool symsSortAddr_ = true; int symsSel_ = 0, symsTop_ = 0;
   // マウス: 逆アセンブル画面の各行→命令アドレス（クリックでカーソル移動）
-  std::unordered_map<int, uint64_t> rowAddr_;      // 画面行→命令アドレス（クリックのカーソル移動用）
+  std::unordered_map<int, uint64_t> rowAddr_;      // 画面行→命令アドレス（逆アセ枠。クリック対象）
+  std::unordered_map<int, uint64_t> rowFrameAddr_; // 画面行→フレーム PC（backtrace 枠。クリック対象）
   std::unordered_map<int, uint64_t> rowSymAddr_;   // 画面行→Shift/Option クリックの対象（call 行なら呼び出し先）
   std::unordered_map<int, std::string> rowSymDesc_; // 画面行→その対象の表示名（ジャンプ案内用。無ければ空）
   bool selecting_ = false, selMoved_ = false; int selR0_ = 0, selC0_ = 0, selR1_ = 0, selC1_ = 0; // ドラッグ選択
