@@ -179,7 +179,32 @@ std::string Terminal::copyRegion(int r0, int c0, int r1, int c1) const {
   return out;
 }
 
+void Terminal::setSelection(int r0, int c0, int r1, int c1) {
+  selActive_ = true; selR0_ = r0; selC0_ = c0; selR1_ = r1; selC1_ = c1;
+}
+void Terminal::clearSelection() { selActive_ = false; }
+
+// 選択セルを反転（\x1b[7m）で重ねる。読み順境界（copyRegion と同一）。全角の継続セル ("") は飛ばす
+// （直前の 2 桁グリフが両列を覆う）。毎フレーム putAt が通常表示で上書きするので、解除後は自然に消える。
+void Terminal::drawSelectionOverlay() {
+  if (!selActive_ || cells_.empty()) return;
+  int r0 = selR0_, c0 = selC0_, r1 = selR1_, c1 = selC1_;
+  if (r0 > r1 || (r0 == r1 && c0 > c1)) { std::swap(r0, r1); std::swap(c0, c1); }
+  for (int r = std::max(0, r0); r <= r1 && r < rows_ && r < (int)cells_.size(); r++) {
+    int a = (r == r0) ? c0 : 0;
+    int b = (r == r1) ? c1 : cols_ - 1;
+    a = std::max(0, a); b = std::min(cols_ - 1, b);
+    for (int c = a; c <= b && c < (int)cells_[r].size(); c++) {
+      const std::string& g = cells_[r][c];
+      if (g.empty()) continue; // 全角の継続セル
+      char pos[32]; snprintf(pos, sizeof(pos), "\x1b[%d;%dH", r + 1, c + 1);
+      buf_ += pos; buf_ += "\x1b[7m"; buf_ += g; buf_ += "\x1b[0m";
+    }
+  }
+}
+
 void Terminal::flush() {
+  if (selActive_) drawSelectionOverlay(); // 選択中はこのフレームの最後に反転を重ねる
   if (!buf_.empty()) { ssize_t n = write(STDOUT_FILENO, buf_.data(), buf_.size()); (void)n; buf_.clear(); }
 }
 

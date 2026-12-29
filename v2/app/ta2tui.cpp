@@ -123,8 +123,9 @@ private:
   enum { KeyUp = 0x1000, KeyDown, KeyLeft, KeyRight, KeyEsc = 0x1b };
 
   // マウス左押下: 選択開始を記録（離すときにドラッグなら範囲コピー、無ければ行フォーカス）。
-  void mouseDown(int col, int row) { selecting_ = true; selMoved_ = false; selR0_ = selR1_ = row; selC0_ = selC1_ = col; }
-  void mouseDrag(int col, int row) { if (!selecting_) return; selR1_ = row; selC1_ = col; selMoved_ = true; }
+  void mouseDown(int col, int row) { selecting_ = true; selMoved_ = false; selR0_ = selR1_ = row; selC0_ = selC1_ = col; term_.clearSelection(); }
+  void mouseDrag(int col, int row) { if (!selecting_) return; selR1_ = row; selC1_ = col; selMoved_ = true;
+    term_.setSelection(selR0_, selC0_, selR1_, selC1_); } // ドラッグ中は範囲を反転表示
   void mouseUp(int col, int row) {
     if (!selecting_) return; selecting_ = false;
     if (!selMoved_) { // ドラッグしていない＝クリック: 逆アセンブル行ならその命令へ
@@ -132,6 +133,7 @@ private:
       return;
     }
     selR1_ = row; selC1_ = col;
+    term_.setSelection(selR0_, selC0_, selR1_, selC1_); // 確定後も範囲を見せたまま（次の押下で消える）
     std::string sel = term_.copyRegion(selR0_, selC0_, selR1_, selC1_);
     if (!sel.empty()) { if (FILE* pb = popen("/usr/bin/pbcopy", "w")) { fwrite(sel.data(), 1, sel.size(), pb); pclose(pb);
       status_ = tr_.tr(Msg::of(MsgId::UiCopied).num("n", (int64_t)sel.size())); } }
@@ -321,7 +323,7 @@ private:
     std::vector<Msg> notices; bool stopped = false;
     { std::lock_guard<std::mutex> lk(sink_.mu); fin.swap(sink_.finished); notices.swap(sink_.notices);
       stopped = sink_.justStopped; sink_.justStopped = false; }
-    if (stopped) { cursor_ = 0; status_.clear(); viewThread_ = 0; threadSel_ = 0; btTop_ = 0; focus_ = Focus::Disasm; refreshAnchor(); } // 新しい停止は停止スレッドへ・PC 追従・backtrace 先頭・anchor 再評価
+    if (stopped) { cursor_ = 0; status_.clear(); viewThread_ = 0; threadSel_ = 0; btTop_ = 0; focus_ = Focus::Disasm; term_.clearSelection(); refreshAnchor(); } // 新しい停止は停止スレッドへ・PC 追従・backtrace 先頭・選択解除・anchor 再評価
     for (auto& m : notices) { std::string s = tr_.tr(m); if (!s.empty()) status_ = s; }
     for (auto& [req, res] : fin) {
       // 結果メッセージを状態行へ（＋アドレス記述）

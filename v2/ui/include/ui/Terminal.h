@@ -39,12 +39,21 @@ public:
   // r0==r1 は c0..c1、複数行は先頭行 c0..末尾／中間行全体／末尾行 0..c1。末尾空白は除く。
   std::string copyRegion(int r0, int c0, int r1, int c1) const;
 
+  // マウス選択のハイライト。設定すると以後の flush で該当セルを反転表示する（読み順。copyRegion と同じ境界）。
+  // ドラッグ中に始点→現在点で呼び、確定/取消時に clearSelection() で消す。
+  void setSelection(int r0, int c0, int r1, int c1);
+  void clearSelection();
+  bool hasSelection() const { return selActive_; }
+
 private:
   bool entered_ = false;
   bool mouseOn_ = false;
   int rows_ = 24, cols_ = 80;
   std::string buf_;
   std::vector<std::vector<std::string>> cells_; // [row][col]=1 セルの UTF-8（全角は次セル ""）。コピー用
+  bool selActive_ = false;                       // 選択ハイライト中か
+  int selR0_ = 0, selC0_ = 0, selR1_ = 0, selC1_ = 0; // 選択範囲（読み順。画面座標 0 始まり）
+  void drawSelectionOverlay();                   // flush 直前に選択セルを反転でバッファへ重ねる
   void ensureCells();
   // 元 termios をバイト列で控える（.cpp で struct termios に復元）。macOS の termios は 72 バイト。
   unsigned char saved_[128] = {0};
