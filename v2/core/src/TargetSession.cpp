@@ -888,8 +888,142 @@ std::vector<std::string> TargetSession::whatIs(uint64_t addr) {
   return out;
 }
 
-// mapWalk は後続ウェーブで実装（今はスタブ）。
-std::vector<std::string> TargetSession::mapWalk(uint64_t, const std::string&, uint64_t, long, long, std::string&) { return {}; }
+// ===== :map（libc++ std::map/std::set の __tree 走査。v1 main.cpp の treeNodesLibcxx + handler を移植） =====
+std::vector<std::string> TargetSession::mapWalk(uint64_t treeAddr, const std::string& spec, uint64_t valoff,
+                                                long wantNodes, long derefBytes, std::string& title) {
+  std::vector<std::string> out;
+  if (derefBytes < 0) derefBytes = 0; if (derefBytes > 4096) derefBytes = 4096;
+  auto rd = [this](uint64_t a, uint64_t& v) -> bool { return target_.readMemory(a, &v, 8); };
+  // __tree を in-order に辿る（libc++ のノードは +0x00 left / +0x08 right / +0x10 parent / +0x18 color 固定）。
+  auto treeNodes = [&](uint64_t ta, int maxNodes) -> std::vector<uint64_t> {
+    std::vector<uint64_t> nodes;
+    const uint64_t endNode = ta + 8;
+    uint64_t node = 0;
+    if (!rd(ta, node) || node == 0) return nodes;
+    for (int i = 0; i < maxNodes && node && node != endNode; i++) {
+      nodes.push_back(node);
+      uint64_t r = 0;
+      if (!rd(node + 8, r)) break;
+      if (r) { uint64_t n = r, l = 0; int guard = 0; while (rd(n, l) && l && ++guard < 1000000) n = l; node = n; }
+      else {
+        uint64_t n = node; int guard = 0;
+        while (++guard < 1000000) {
+          uint64_t p = 0; if (!rd(n + 0x10, p) || p == 0) { n = endNode; break; }
+          uint64_t pl = 0; rd(p, pl); if (pl == n) { n = p; break; } n = p;
+        }
+        node = n;
+      }
+    }
+    return nodes;
+  };
+  // 値表示の書式（examine と同じ解釈。既定 4xg）。
+  int vcount = 0; char vfmt = 'x'; int vsize = 0;
+  { size_t i = 0; while (i < spec.size() && spec[i]>='0' && spec[i]<='9') { vcount=vcount*10+(spec[i]-'0'); i++; }
+    for (; i < spec.size(); i++) { char c=spec[i];
+      if (c=='b')vsize=1; else if(c=='h')vsize=2; else if(c=='w')vsize=4; else if(c=='g')vsize=8;
+      else if(c=='x'||c=='d'||c=='u'||c=='o'||c=='t'||c=='c'||c=='f'||c=='a'||c=='s')vfmt=c; }
+    if (vcount<=0) vcount = (vfmt=='s')?1:4; if (vsize<=0) vsize=8; if (vfmt=='c') vsize=1; }
+  // スカラ値整形（examine と同じ）。'a' はアドレス注記（describePtr）。
+  auto fmtVal = [this](uint64_t v, char fmt, int size) -> std::string {
+    if (size < 8) v &= (size == 1 ? 0xFFULL : size == 2 ? 0xFFFFULL : 0xFFFFFFFFULL);
+    char b[96];
+    switch (fmt) {
+      case 'd': { uint64_t sv=v; if (size<8){uint64_t sign=1ULL<<(size*8-1); if(v&sign) sv=v|~((1ULL<<(size*8))-1);} snprintf(b,sizeof(b),"%lld",(long long)sv); break; }
+      case 'u': snprintf(b,sizeof(b),"%llu",(unsigned long long)v); break;
+      case 'o': snprintf(b,sizeof(b),"0%llo",(unsigned long long)v); break;
+      case 't': { std::string s; for (int i=size*8-1;i>=0;i--){ s+=((v>>i)&1)?'1':'0'; if(i&&i%8==0)s+=' '; } return s; }
+      case 'c': { uint8_t c=(uint8_t)(v&0xFF); if (c>=0x20&&c<0x7f) snprintf(b,sizeof(b),"0x%02x '%c'",c,(char)c); else snprintf(b,sizeof(b),"0x%02x",c); break; }
+      case 'a': { std::string w=describePtr(v); snprintf(b,sizeof(b),"0x%llx",(unsigned long long)v); return std::string(b)+(w.empty()?"":("  "+w)); }
+      case 'f': { if (size==4){float f;uint32_t u=(uint32_t)v;memcpy(&f,&u,4);snprintf(b,sizeof(b),"%g",(double)f);} else {double d;memcpy(&d,&v,8);snprintf(b,sizeof(b),"%g",d);} break; }
+      case 'x': default: snprintf(b,sizeof(b),"0x%0*llx",size*2,(unsigned long long)v); break;
+    }
+    return b;
+  };
+
+  uint64_t sz = 0; target_.readMemory(treeAddr + 0x10, &sz, 8); // __tree の size フィールド
+  const int cap = 512;
+  int maxN = (wantNodes >= 0) ? (int)wantNodes : ((sz > 0 && sz <= (uint64_t)cap) ? (int)sz : cap);
+  if (maxN > cap) maxN = cap; if (maxN < 0) maxN = 0;
+  auto nodes = treeNodes(treeAddr, maxN);
+  bool mism = (wantNodes < 0 && sz > 0 && (uint64_t)nodes.size() != sz);
+  char th[224];
+  snprintf(th, sizeof(th), "map 0x%llx  size=%llu  走査 %zu 件%s",
+           (unsigned long long)treeAddr, (unsigned long long)sz, nodes.size(),
+           mism ? "  ⚠ size と不一致（別 ABI / 破損 / 上限）" : "");
+  title = th;
+  for (size_t i = 0; i < nodes.size(); i++) {
+    uint64_t n = nodes[i];
+    uint8_t kb[24]; std::vector<char> kok; readMemoryTolerant(n + 0x20, kb, kok, sizeof(kb));
+    std::string key, run;
+    for (size_t j = 0; j < sizeof(kb); j++) {
+      char c = kok[j] ? (char)kb[j] : 0;
+      if (c >= 0x20 && c < 0x7f) { run += c; if (run.size() > key.size()) key = run; } else run.clear();
+    }
+    char hd[80]; snprintf(hd, sizeof(hd), " [%zu] node 0x%llx", i, (unsigned long long)n);
+    std::string head = hd; if (!key.empty()) head += "  key:\"" + key + "\"";
+    out.push_back(head);
+    { uint8_t lb[0x19]; std::vector<char> lok; readMemoryTolerant(n, lb, lok, sizeof(lb));
+      auto w = [&](int off) -> std::string {
+        for (int b = 0; b < 8; b++) if (!lok[off + b]) return std::string("??");
+        uint64_t v = 0; for (int b = 0; b < 8; b++) v |= (uint64_t)lb[off + b] << (8 * b);
+        char t[20]; snprintf(t, sizeof(t), "0x%llx", (unsigned long long)v); return t; };
+      const char* col = !lok[0x18] ? "?" : (lb[0x18] ? "black" : "red");
+      out.push_back("  lnk left " + w(0) + "  right " + w(8) + "  parent " + w(0x10) + "  color " + col);
+    }
+    uint64_t vaddr = n + valoff;
+    if (vfmt == 's') {
+      std::string str; uint8_t c = 0;
+      for (int q = 0; q < 256; q++) { if (!target_.readMemory(vaddr+q, &c, 1)) break; if (c==0) break; str += (c>=0x20 && c<0x7f) ? (char)c : '.'; }
+      char hb[40]; snprintf(hb, sizeof(hb), "  val 0x%012llx  ", (unsigned long long)vaddr);
+      out.push_back(std::string(hb) + "\"" + str + "\"");
+    } else {
+      size_t total = (size_t)vcount*vsize; std::vector<uint8_t> buf(total, 0); std::vector<char> vok;
+      readMemoryTolerant(vaddr, buf.data(), vok, total);
+      breaks().maskInto(vaddr, buf.data(), total);
+      if (derefBytes > 0 && vsize == 8) {
+        for (int idx = 0; idx < vcount; idx++) {
+          bool allok = true; for (int bb = 0; bb < 8; bb++) if (!vok[(size_t)idx*8 + bb]) { allok = false; break; }
+          uint64_t v = 0; for (int bb = 0; bb < 8; bb++) v |= (uint64_t)buf[(size_t)idx*8 + bb] << (8*bb);
+          char hb[48]; snprintf(hb, sizeof(hb), "  val 0x%012llx  ", (unsigned long long)(vaddr + (size_t)idx*8));
+          out.push_back(std::string(hb) + (allok ? fmtVal(v, 'x', 8) : "**************"));
+          if (!allok || v == 0) continue;
+          std::vector<uint8_t> db((size_t)derefBytes, 0); std::vector<char> dok;
+          readMemoryTolerant(v, db.data(), dok, (size_t)derefBytes);
+          breaks().maskInto(v, db.data(), (size_t)derefBytes);
+          bool anyok = false; for (char cc : dok) if (cc) { anyok = true; break; }
+          if (!anyok) continue;
+          std::string what = describePtr(v);
+          char ab[64]; snprintf(ab, sizeof(ab), "        -> 0x%llx", (unsigned long long)v);
+          out.push_back(std::string(ab) + (what.empty() ? "" : ("  " + what)));
+          for (long off = 0; off < derefBytes; off += 16) {
+            char lh[40]; snprintf(lh, sizeof(lh), "          0x%012llx  ", (unsigned long long)(v + (uint64_t)off));
+            std::string ln(lh), asc;
+            for (int j = 0; j < 16 && off + j < derefBytes; j++) {
+              if (dok[off + j]) { char hx[4]; snprintf(hx, sizeof(hx), "%02x ", db[off+j]); ln += hx; uint8_t cc = db[off+j]; asc += (cc>=0x20&&cc<0x7f)?(char)cc:'.'; }
+              else { ln += "** "; asc += '?'; }
+              if (j == 7) ln += " ";
+            }
+            out.push_back(ln + " |" + asc + "|");
+          }
+        }
+      } else {
+        int perLine = vsize>=8 ? 2 : vsize>=4 ? 4 : 8;
+        for (int idx = 0; idx < vcount; ) {
+          char hb[40]; snprintf(hb, sizeof(hb), "  val 0x%012llx  ", (unsigned long long)(vaddr + (size_t)idx*vsize));
+          std::string s(hb);
+          for (int j = 0; j < perLine && idx < vcount; j++, idx++) {
+            bool allok = true; for (int bb = 0; bb < vsize; bb++) if (!vok[(size_t)idx*vsize + bb]) { allok = false; break; }
+            if (allok) { uint64_t v = 0; for (int bb = 0; bb < vsize; bb++) v |= (uint64_t)buf[(size_t)idx*vsize + bb] << (8*bb); s += fmtVal(v, vfmt, vsize) + "  "; }
+            else s += "**  ";
+          }
+          out.push_back(s);
+        }
+      }
+    }
+  }
+  if (nodes.empty()) out.push_back("(エントリなし。空の map か tree アドレスが違います)");
+  return out;
+}
 
 std::vector<std::string> TargetSession::structDump(const std::string& typeName, uint64_t addr, std::string& err) {
   std::vector<std::string> out;
