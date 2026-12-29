@@ -109,7 +109,8 @@ private:
           num(b); if (j < in.size() && in[j]==';') j++; num(mx); if (j < in.size() && in[j]==';') j++; num(my);
           char tail = (j < in.size()) ? in[j] : 'M'; j++;
           int mcol = mx - 1, mrow = my - 1;
-          if (tail == 'M' && (b & 0x3) == 0 && !(b & 0x20)) mouseDown(mcol, mrow); // 左押下
+          if (tail == 'M' && (b & 0x40)) onWheel((b & 1) ? +1 : -1, mrow);        // ホイール（64=上/65=下）
+          else if (tail == 'M' && (b & 0x3) == 0 && !(b & 0x20)) mouseDown(mcol, mrow); // 左押下
           else if (tail == 'M' && (b & 0x20)) mouseDrag(mcol, mrow);              // ドラッグ（移動）
           else if (tail == 'm') mouseUp(mcol, mrow);                              // 離す
           i = j; continue;
@@ -126,6 +127,23 @@ private:
   void mouseDown(int col, int row) { selecting_ = true; selMoved_ = false; selR0_ = selR1_ = row; selC0_ = selC1_ = col; term_.clearSelection(); }
   void mouseDrag(int col, int row) { if (!selecting_) return; selR1_ = row; selC1_ = col; selMoved_ = true;
     term_.setSelection(selR0_, selC0_, selR1_, selC1_); } // ドラッグ中は範囲を反転表示
+  // ホイール: dir=+1 下 / -1 上。ポインタ下の枠（またはモード）を 1 ノッチ 3 行ぶんスクロール。
+  void onWheel(int dir, int mrow) {
+    int step = 3;
+    if (mode_ == Mode::Picker) { int n = (int)pickFiltered().size(); pickSel_ = std::max(0, std::min(n - 1, pickSel_ + dir * step)); pickHScroll_ = 0; return; }
+    if (mode_ == Mode::BpEdit) { int n = (int)bpe_.size(); bpeSel_ = std::max(0, std::min(n - 1, bpeSel_ + dir * step)); return; }
+    if (mode_ == Mode::Syms)   { int n = (int)symsHits_.size(); symsSel_ = std::max(0, std::min(n - 1, symsSel_ + dir * step)); return; }
+    if (!overlay_.empty()) { int avail = term_.rows() - 2; int maxTop = std::max(0, (int)overlay_.size() - avail);
+      overlayTop_ = std::max(0, std::min(maxTop, overlayTop_ + dir * step)); return; }
+    if (dbg_.state() != RunState::Stopped) return;
+    if (bPaneA_ >= 0 && mrow >= bPaneA_ && mrow < bPaneB_) { btTop_ += dir * step; if (btTop_ < 0) btTop_ = 0; return; } // backtrace 枠（上限は render でクランプ）
+    if (tPaneA_ >= 0 && mrow >= tPaneA_ && mrow < tPaneB_) { for (int k = 0; k < step; k++) threadSelMove(dir); return; } // スレッド枠
+    // 既定: 逆アセンブル枠（枠外でも）。カーソルを step 命令ぶん移動。
+    uint64_t base = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (!base) return;
+    if (dir > 0) { for (int k = 0; k < step; k++) base = dbg_.insnAfter(base); }
+    else { uint64_t b = dbg_.disasmBack(base, step); if (b) base = b; }
+    cursor_ = base;
+  }
   void mouseUp(int col, int row) {
     if (!selecting_) return; selecting_ = false;
     if (!selMoved_) { // ドラッグしていない＝クリック: 逆アセンブル行ならその命令へ
@@ -553,10 +571,10 @@ private:
     int T = (th.size() > 1 && layout_ != 2) ? std::min(5, 1 + (int)th.size()) : 0;
     int D = rows - 1 - R - B - T - 1; if (D < 3) { D = std::max(3, rows - 2); R = B = T = 0; }
     int row = 1;
-    row = renderDisasm(row, D, cols);
+    dPaneA_ = row; row = renderDisasm(row, D, cols); dPaneB_ = row; // ホイール判定用に各枠の行範囲 [A,B) を記録
     if (R > 0) row = renderRegs(row, R, cols);
-    if (T > 0) row = renderThreads(row, T, cols, th);
-    if (B > 0) row = renderBacktrace(row, B, cols);
+    tPaneA_ = tPaneB_ = -1; if (T > 0) { tPaneA_ = row; row = renderThreads(row, T, cols, th); tPaneB_ = row; }
+    bPaneA_ = bPaneB_ = -1; if (B > 0) { bPaneA_ = row; row = renderBacktrace(row, B, cols); bPaneB_ = row; }
     renderBottom(rows, cols);
     term_.flush();
   }
@@ -766,6 +784,7 @@ private:
   int threadSel_ = 0;        // スレッド一覧の選択位置
   int btTop_ = 0;            // backtrace 枠のスクロール位置（Focus::Backtrace 時に ↑↓ で移動）
   int disasmRows_ = 1, btRows_ = 1, threadRows_ = 1; // 直近に描画した各枠の可視行数（Ctrl+F/B の 1 ページ幅）
+  int dPaneA_ = -1, dPaneB_ = -1, tPaneA_ = -1, tPaneB_ = -1, bPaneA_ = -1, bPaneB_ = -1; // 各枠の画面行範囲 [A,B)（ホイール対象の判定用）
 
   bool quit_ = false, cmdMode_ = false;
   std::string cmdline_, status_;
