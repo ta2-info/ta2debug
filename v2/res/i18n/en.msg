@@ -373,6 +373,7 @@ ui.key.cursor                  = up/down  move the disassembly cursor (selection
 ui.key.esc                     = ESC      cancel an in-progress search
 ui.key.quit                    = q        quit
 ui.tab.single_thread           = single thread (nothing to switch with Tab)
+ui.title.backtrace             = Backtrace
 ui.title.breakpoints           = Breakpoints
 ui.title.images                = Images
 ui.title.segments              = Segments

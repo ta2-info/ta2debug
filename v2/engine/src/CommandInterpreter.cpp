@@ -630,7 +630,7 @@ std::vector<CommandSpec> buildTable() {
     {"what",    {"whatis", "w?"}, {"what", "whatis"}, G::Inspect, "<expr>",             MsgId::UsageWhat, MsgId::HelpWhat, A | T, hWhat},
     {"map",     {},          {"map"},               G::Inspect, "[/fmt] <tree-expr> [valoff] [count] [deref-bytes]", MsgId::UsageMap, MsgId::HelpMap, A | T | X, hMap},
     {"uselib",  {},          {"uselib"},            G::Inspect, "[name|-]",             N, MsgId::HelpUselib, T, hUselib},
-    {"where",   {"backtrace", "frames"},        {}, G::Inspect, "",                     N, MsgId::HelpWhere, S | U | B, hWhere},
+    {"where",   {"backtrace", "frames"},        {}, G::Inspect, "",                     N, MsgId::HelpWhere, S | U, hWhere},
     // --- 書き換え ---
     {"setmem",  {},          {"setmem"},            G::Modify, "<expr>,<hex bytes>",    MsgId::UsageSetmem, MsgId::HelpSetmem, A | T, hSetmemHex},
     {"setmem1", {"setmem2", "setmem4", "setmem8"}, {}, G::Modify, "<expr>,<value expr>", MsgId::UsageSetmem, MsgId::HelpSetmemN, A | T, hSetmemN},

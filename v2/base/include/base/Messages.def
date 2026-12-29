@@ -407,6 +407,7 @@ TA2_MSG(UiKeyQuit,                "ui.key.quit",                   "q        終
 TA2_MSG(UiTabSingleThread,        "ui.tab.single_thread",          "スレッドは 1 つ（Tab の切替対象なし）")
 
 // --- TUI 専用（オーバレイ見出し・ヒント） ---
+TA2_MSG(UiTitleBacktrace,         "ui.title.backtrace",            "バックトレース")
 TA2_MSG(UiTitleBreakpoints,       "ui.title.breakpoints",          "ブレイク")
 TA2_MSG(UiTitleImages,            "ui.title.images",               "イメージ")
 TA2_MSG(UiTitleSegments,          "ui.title.segments",             "セグメント")

@@ -394,6 +394,8 @@ private:
       case UiAction::SetAutocmd:
         if (a.text == "on") dbg_.setAutocmd(true); else if (a.text == "off") dbg_.setAutocmd(false);
         status_ = tr_.tr(Msg::of(dbg_.autocmdEnabled() ? MsgId::UiAutocmdOn : MsgId::UiAutocmdOff)); break;
+      case UiAction::PrintBacktrace: // 側枠は数行しか映らないので、全フレームをスクロール可能なオーバレイに出す
+        openOverlay(tr_.tr(Msg::of(MsgId::UiTitleBacktrace)), report_.backtrace(dbg_.backtrace(viewThread_, viewThread_ != 0))); break;
       case UiAction::ShowBreakpoints: openOverlay(tr_.tr(Msg::of(MsgId::UiTitleBreakpoints)), report_.breakpoints(dbg_.breakpoints(), dbg_.pendingBreakpoints().names)); break;
       case UiAction::ShowImages: openOverlay(tr_.tr(Msg::of(MsgId::UiTitleImages)), report_.images(dbg_.images())); break;
       case UiAction::ShowSegments: openOverlay(tr_.tr(Msg::of(MsgId::UiTitleSegments)), report_.segments(dbg_.segments(a.text))); break;
