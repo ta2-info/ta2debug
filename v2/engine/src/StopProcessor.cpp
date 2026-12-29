@@ -48,6 +48,20 @@ StopProcessor::Outcome StopProcessor::process(const RawStop& raw) {
   out.kind = Outcome::Stopped;
   out.info = buildStopInfo(av);
 
+  // 一度きり（tb/tbh）ブレイク命中なら、この停止を見せた上でその場で削除する（次の継続では止まらない）。
+  // 例外停止は除く（クラッシュは別物）。v1 onStoppedEvent と同じ扱い。
+  if (out.info.exception == 0) {
+    const Breakpoint* ub = s_.breaks().userAt(out.info.pc);
+    if (ub && ub->oneshot && ub->enabled) {
+      int id = ub->id; bool hw = ub->hw;
+      if (s_.breaks().removeId(id)) {
+        if (hw) s_.syncHwBreaks();
+        out.info.notes.push_back(Msg::of(MsgId::BpOneshotDeleted).num("id", id));
+        out.breakpointsChanged = true;
+      }
+    }
+  }
+
   // (A) 保険: 確定停止のたびに HW ブレイクを全スレッドへ貼り直す（_pthread_start を通らない GCD/
   // ワークキュー等のスレッドも、次に停止したこの時点で武装される）。HW が無ければ何もしない。
   // 停止中なので syncHwBreaks は suspend せず全スレッドへ書くだけ＝安い。

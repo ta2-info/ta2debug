@@ -107,6 +107,7 @@ bool BreakpointService::save(Msg& msg) {
   if (mainUuid.empty()) { msg = Msg::of(MsgId::ErrBpSaveNoUuid); return false; }
   std::vector<BpRecord> recs; int skipped = 0;
   for (const auto& b : s_.breaks().list()) {
+    if (b.oneshot) continue; // 一度きり（tb/tbh）は永続化しない（使い捨て）
     const Image* im = s_.images().byAddress(b.addr);
     std::string u = im ? uuidHexOf(*im) : "";
     if (u.empty()) { skipped++; continue; } // イメージ外（JIT/ヒープ等）は復元不能なので保存しない

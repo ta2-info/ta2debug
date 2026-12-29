@@ -167,6 +167,20 @@ ParseResult hHwBreak(Ctx c) {
   b.kind = BpKind::HwExec;
   return posted(c, b);
 }
+ParseResult hTbBreak(Ctx c) {
+  cmd::AddBreakpoint b;
+  b.at = AddrSpec(c.arg);
+  b.kind = BpKind::Soft;
+  b.oneshot = true;
+  return posted(c, b);
+}
+ParseResult hTbhBreak(Ctx c) {
+  cmd::AddBreakpoint b;
+  b.at = AddrSpec(c.arg);
+  b.kind = BpKind::HwExec;
+  b.oneshot = true;
+  return posted(c, b);
+}
 ParseResult hWatch(Ctx c) {
   // 空白区切り: 先頭=式、残り=サイズ/種別（順不同）
   auto toks = splitWords(c.arg);
@@ -534,6 +548,8 @@ std::vector<CommandSpec> buildTable() {
     {"b",       {},          {"b"},                 G::Breakpoint, "<expr>",            N, MsgId::HelpB,  A | T, hBreak},
     {"bh",      {},          {"bh"},                G::Breakpoint, "<expr>",            N, MsgId::HelpBh, A | T, hHwBreak},
     {"w",       {},          {"w"},                 G::Breakpoint, "<expr> [1|2|4|8] [r|w|rw]", MsgId::UsageW, MsgId::HelpW, A | T, hWatch},
+    {"tb",      {},          {"tb"},                G::Breakpoint, "<expr>",            N, MsgId::HelpTb,  A | T, hTbBreak},
+    {"tbh",     {},          {"tbh"},               G::Breakpoint, "<expr>",            N, MsgId::HelpTbh, A | T, hTbhBreak},
     {"bl",      {},          {"bl"},                G::Breakpoint, "",                  N, MsgId::HelpBl, U, hBreakList},
     {"be",      {"bedit"},   {"be", "bedit"},       G::Breakpoint, "",                  N, MsgId::HelpBe, U, hBreakEdit},
     {"bd",      {},          {"bd"},                G::Breakpoint, "<#id|expr>",        MsgId::UsageBd, MsgId::HelpBd, T, hBreakDelete},

@@ -154,7 +154,8 @@ void Debugger::exec(RequestId id, cmd::AddBreakpoint& c) {
   // 数値アドレスは予約対象外（式のみ）。式なら未ロード解決不能時に予約へ回せるよう控える。
   bool canReserve = !c.at.isNumber();
   std::string expr = canReserve ? c.at.expr() : std::string();
-  evalThen(id, c.at, [this, id, kind, w, canReserve, expr](bool ok, uint64_t addr, const Msg& eerr) {
+  bool oneshot = c.oneshot && kind != BpKind::Watch; // 一度きりは tb/tbh（soft/hw）のみ
+  evalThen(id, c.at, [this, id, kind, w, canReserve, expr, oneshot](bool ok, uint64_t addr, const Msg& eerr) {
     if (!ok) {
       // 未ロードのライブラリのシンボル／注釈名なら、失敗で終えず予約する（lldb の pending breakpoint 相当）。
       if (canReserve && isReservableErr(eerr) && session_.isAttached()) {
@@ -170,16 +171,16 @@ void Debugger::exec(RequestId id, cmd::AddBreakpoint& c) {
     CommandResult r;
     r.value = addr;
     if (kind == BpKind::Soft) {
-      const Breakpoint* bp = session_.breaks().add(addr);
+      const Breakpoint* bp = session_.breaks().add(addr, oneshot);
       if (!bp) { finishErr(id, Msg::of(MsgId::ErrBpSetFailed)); return; }
       r.ok = true; r.breakpointId = bp->id;
-      r.message = Msg::of(MsgId::BpSet).num("id", bp->id).hex("addr", addr);
+      r.message = Msg::of(oneshot ? MsgId::BpSetOneshot : MsgId::BpSet).num("id", bp->id).hex("addr", addr);
     } else if (kind == BpKind::HwExec) {
-      const Breakpoint* bp = session_.breaks().addHw(addr);
+      const Breakpoint* bp = session_.breaks().addHw(addr, oneshot);
       if (!bp) { finishErr(id, Msg::of(MsgId::ErrBpHwFull).num("max", session_.breaks().hwCapacity())); return; }
       session_.syncHwBreaks(); // デバッグレジスタへ反映
       r.ok = true; r.breakpointId = bp->id;
-      r.message = Msg::of(MsgId::BpHwSet).num("id", bp->id).hex("addr", addr);
+      r.message = Msg::of(oneshot ? MsgId::BpHwSetOneshot : MsgId::BpHwSet).num("id", bp->id).hex("addr", addr);
     } else {
       if (addr % (uint64_t)w.size != 0) {
         finishErr(id, Msg::of(MsgId::ErrWatchUnaligned).hex("addr", addr).num("size", w.size));
