@@ -404,6 +404,7 @@ TA2_MSG(UiKeyThread,              "ui.key.thread",                 "Tab      ス
 TA2_MSG(UiKeyCursor,              "ui.key.cursor",                 "↑ ↓      逆アセンブルのカーソル移動（スレッド枠では選択移動）")
 TA2_MSG(UiKeyEsc,                 "ui.key.esc",                    "ESC      実行中の探索を中止")
 TA2_MSG(UiKeyQuit,                "ui.key.quit",                   "q        終了")
+TA2_MSG(UiTabSingleThread,        "ui.tab.single_thread",          "スレッドは 1 つ（Tab の切替対象なし）")
 
 // --- TUI 専用（オーバレイ見出し・ヒント） ---
 TA2_MSG(UiTitleBreakpoints,       "ui.title.breakpoints",          "ブレイク")

@@ -160,6 +160,7 @@ private:
       case '\t': { auto th = dbg_.threads(); if (th.size() > 1) { focus_ = (focus_ == Focus::Disasm) ? Focus::Threads : Focus::Disasm;
         if (focus_ == Focus::Threads) for (int i = 0; i < (int)th.size(); i++) // 選択を表示中スレッドへ合わせる
           if ((viewThread_ == 0 && th[i].isStopThread) || th[i].id == viewThread_) { threadSel_ = i; break; } }
+        else status_ = tr_.tr(Msg::of(MsgId::UiTabSingleThread)); // スレッド 1 つ＝切替対象なし（押下が効いたと分かるよう案内）
         break; }
       case KeyEsc: if (dbg_.job().showing) { dbg_.cancel(); status_ = tr_.tr(Msg::of(MsgId::UiSearchCancelled)); } break;
       case KeyUp:
