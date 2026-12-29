@@ -128,7 +128,8 @@ private:
   // マウス左押下: 選択開始を記録（離すときにドラッグなら範囲コピー、無ければ行フォーカス）。
   // mods は押下時の修飾（bit2=Shift / bit3=Option / bit4=Ctrl）。Option 押下なら以降のドラッグは矩形選択。
   void mouseDown(int col, int row, int mods) { selecting_ = true; selMoved_ = false; downMods_ = mods;
-    selR0_ = selR1_ = row; selC0_ = selC1_ = col; term_.clearSelection(); }
+    selR0_ = selR1_ = row; selC0_ = selC1_ = col;
+    if (!(mods & (4 | 8))) term_.clearSelection(); } // Shift/Option 押下時は既存の選択を残す（クリックで評価対象に）。ドラッグすれば上書きされる
   void mouseDrag(int col, int row) { if (!selecting_) return; selR1_ = row; selC1_ = col; selMoved_ = true;
     term_.setSelection(selR0_, selC0_, selR1_, selC1_, (downMods_ & 8) != 0); } // Option ドラッグ=矩形
   // ホバー: ポインタ直下の識別子語に下線を引き、ステータスへシンボル情報を出す。
@@ -205,7 +206,27 @@ private:
   void onDisasmClick(int row, int col, int mods) {
     if (!(mode_ == Mode::Normal && overlay_.empty() && !cmdMode_)) return;
     if (dbg_.state() != RunState::Stopped) return;
-    if (mods & (4 | 8)) { // Shift / Option はアドレスを持つ行が対象（逆アセ命令 / backtrace フレーム）
+    if (mods & (4 | 8)) {
+      // 範囲選択がある状態の Shift/Option クリックは、選択テキストを式として評価対象にする
+      // （例: "start+0x1ce" を選択 → その式へジャンプ／ブレイク）。アドレス行に限らない。
+      if (term_.hasSelection()) {
+        std::string expr = selectionExpr();
+        term_.clearSelection();
+        if (!expr.empty()) {
+          if (mods & 8) { // Option: 式を評価してジャンプ
+            uint64_t v = 0;
+            if (dbg_.evalExpr(expr, v)) {
+              cursor_ = v;
+              std::string d = formatDescribe(dbg_.describe(v));
+              status_ = tr_.tr(Msg::of(MsgId::UiMouseJump).str("where", d.empty() ? (expr + " = " + fmtHex(v)) : (expr + "  " + d)));
+            } else status_ = tr_.tr(Msg::of(MsgId::UiMouseEvalFailed).str("expr", expr));
+          } else {        // Shift: 式にブレイク（:b と同じ経路。非同期・未ロード名は予約）
+            runLine("b " + expr);
+          }
+          return;
+        }
+      }
+      // 選択が無ければ従来どおり行アドレスが対象（逆アセ命令 / backtrace フレーム）
       uint64_t lineAddr = 0; if (!rowAddress(row, lineAddr)) return;
       auto st = rowSymAddr_.find(row);
       uint64_t symAddr = (st != rowSymAddr_.end()) ? st->second : lineAddr; // 逆アセ call 行なら呼び出し先、他は行自身
@@ -240,6 +261,14 @@ private:
     }
   }
   static std::string fmtHex(uint64_t a) { char b[24]; snprintf(b, sizeof(b), "0x%llx", (unsigned long long)a); return b; }
+  // 現在の選択テキストを式 1 本に整える（先頭行のみ・前後空白除去）。
+  std::string selectionExpr() {
+    std::string s = term_.copySelection();
+    size_t nl = s.find('\n'); if (nl != std::string::npos) s = s.substr(0, nl);
+    size_t a = s.find_first_not_of(" \t"); if (a == std::string::npos) return "";
+    size_t b = s.find_last_not_of(" \t");
+    return s.substr(a, b - a + 1);
+  }
 
   void key(int c) {
     if (term_.hasHover()) { term_.clearHover(); hoverStatus_.clear(); hoverRow_ = -1; } // キー操作でホバー下線は消す
