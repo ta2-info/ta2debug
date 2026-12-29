@@ -111,6 +111,7 @@ void Terminal::enter() {
   buf_ = "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H"; // 代替画面・カーソル非表示・全消去・原点
   flush();
   entered_ = true;
+  setMouse(true); // マウス通知を既定 ON（v1 と同じ。クリックで命令フォーカス・ドラッグで選択コピー。:mouse off で端末側選択へ）
 }
 
 void Terminal::setMouse(bool on) {
