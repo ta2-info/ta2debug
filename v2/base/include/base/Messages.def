@@ -401,6 +401,7 @@ TA2_MSG(UiKeyNext,                "ui.key.next",                   "n        ス
 TA2_MSG(UiKeyNextHw,              "ui.key.next_hw",                "N        ステップオーバ（HW ブレイクで call を飛ばす）")
 TA2_MSG(UiKeyCont,                "ui.key.cont",                   "c        継続")
 TA2_MSG(UiKeyReg,                 "ui.key.reg",                    "r        レジスタ表示")
+TA2_MSG(UiKeyAddr,                "ui.key.addr",                   "a        アドレス表示切替（関数相対→生→イメージ相対→生→…）")
 TA2_MSG(UiKeyBp,                  "ui.key.bp",                     "b        カーソル/PC にブレイク設定・解除")
 TA2_MSG(UiKeyLayout,              "ui.key.layout",                 "l / L / 1-4   レイアウト切替（l 順回し・L 逆回し・数字で直接）")
 TA2_MSG(UiKeyThread,              "ui.key.thread",                 "Tab      フォーカス枠を巡回（逆アセ / スレッド枠 / backtrace）")

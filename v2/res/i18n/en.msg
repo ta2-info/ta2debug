@@ -369,6 +369,7 @@ ui.key.next                    = n        step over
 ui.key.next_hw                 = N        step over (skip the call via a HW breakpoint)
 ui.key.cont                    = c        continue
 ui.key.reg                     = r        show registers
+ui.key.addr                    = a        cycle address display (function-rel / raw / image-rel / raw / ...)
 ui.key.bp                      = b        toggle breakpoint at cursor/PC
 ui.key.layout                  = l / L / 1-4   change layout (l next, L prev, digit direct)
 ui.key.thread                  = Tab      cycle focus panes (disassembly / threads / backtrace)

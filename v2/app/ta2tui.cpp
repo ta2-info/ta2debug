@@ -290,6 +290,7 @@ private:
       case 'N': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; cmd::StepOver s; s.hw = true; dbg_.post(s); } break; // Shift+N: HW ブレイクで step-over（nh）
       case 'c': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; status_.clear(); dbg_.post(cmd::Continue{}); } break;
       case 'r': runLine("reg"); break;
+      case 'a': cycleAddrMode(); break; // アドレス表示切替（関数相対→生→イメージ相対→生→…）
       case 'l': layout_ = (layout_ + 1) % 4; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break;
       case 'L': layout_ = (layout_ + 3) % 4; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break; // 逆回し
       case '1': case '2': case '3': case '4': // 数字で直接レイアウト選択（1〜4 = layout 0〜3）
@@ -507,6 +508,20 @@ private:
   }
 
   // :anchor の式を（停止中なら）今の状態で再評価する。停止毎・設定時に呼ぶ。
+  // a キー: アドレス表示を巡回（関数相対 → 生アドレス → イメージ相対 → 生アドレス → …）。
+  // 手動 anchor は解除してから巡回モードを適用する。
+  void cycleAddrMode() {
+    addrModeIdx_ = (addrModeIdx_ + 1) % 4;
+    anchorExpr_.clear(); anchorValid_ = false;
+    MsgId m;
+    switch (addrModeIdx_) {
+      case 1: autoFuncRel_ = false; baseRel_ = false; m = MsgId::UiAnchorCleared; break; // 生アドレス（anchor off）
+      case 2: autoFuncRel_ = false; baseRel_ = true;  m = MsgId::UiBaseoffOn;     break; // イメージ相対（baseoff）
+      case 3: autoFuncRel_ = false; baseRel_ = false; m = MsgId::UiBaseoffOff;    break; // 生アドレス（baseon）
+      default: addrModeIdx_ = 0; autoFuncRel_ = true; baseRel_ = false; m = MsgId::UiAnchorAuto; break; // 関数相対（anchor auto）
+    }
+    status_ = tr_.tr(Msg::of(m));
+  }
   void refreshAnchor() {
     if (anchorExpr_.empty()) { anchorValid_ = false; return; }
     uint64_t v = 0;
@@ -582,7 +597,7 @@ private:
         auto add = [&](MsgId m) { lines.push_back(tr_.tr(Msg::of(m))); };
         add(MsgId::UiHelpKeysTitle);
         for (MsgId m : { MsgId::UiKeyColon, MsgId::UiKeyStep, MsgId::UiKeyNext, MsgId::UiKeyNextHw,
-                         MsgId::UiKeyCont, MsgId::UiKeyReg, MsgId::UiKeyBp, MsgId::UiKeyLayout,
+                         MsgId::UiKeyCont, MsgId::UiKeyReg, MsgId::UiKeyAddr, MsgId::UiKeyBp, MsgId::UiKeyLayout,
                          MsgId::UiKeyThread, MsgId::UiKeyCursor, MsgId::UiKeyPage, MsgId::UiKeyEsc, MsgId::UiKeyQuit })
           lines.push_back("  " + tr_.tr(Msg::of(m)));
         lines.push_back("");
@@ -950,6 +965,7 @@ private:
   bool baseRel_ = false; // 逆アセンブルのアドレスをイメージ先頭相対で表示（:baseoff）
   std::string anchorExpr_; uint64_t anchorVal_ = 0; bool anchorValid_ = false; // :anchor（式±off 表示）
   bool autoFuncRel_ = true; // 既定 ON: TEXT の命令を関数相対 func+0xNN で表示（lldb <+N> 相当。:anchor off で解除）
+  int addrModeIdx_ = 0;     // a キーのアドレス表示巡回位置（0=関数相対 1=生 2=イメージ相対 3=生）
   int layout_ = 0;       // 0=標準 / 1=コード広め / 2=逆アセンブルのみ / 3=レジスタ重視（l で巡回）
   std::unordered_map<RequestId, UiAction> pending_;
 
