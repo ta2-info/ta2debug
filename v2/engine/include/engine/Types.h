@@ -250,7 +250,11 @@ struct AnnotationEdit {
   std::string name, memo;
 };
 
-using ResultPayload = std::variant<std::monostate, ExamineResult, AnnotationEdit>;
+// 整形済みの複数行テキスト（:struct / :types / :what / :map のように、L1 が日本語ラベル付きで
+// 組んだ行をそのまま表示側のオーバレイ／バッチ出力へ流すもの）。title は見出し（空可）。
+struct LinesResult { std::string title; std::vector<std::string> lines; };
+
+using ResultPayload = std::variant<std::monostate, ExamineResult, AnnotationEdit, LinesResult>;
 
 struct CommandResult {
   bool ok = false;

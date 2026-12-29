@@ -130,6 +130,27 @@ public:
   // （out.text にソース行も）。
   bool sourceLineFor(uint64_t addr, SourceLoc& out);
 
+  // ---- DWARF 型情報（:struct / :types。-g ビルド／dSYM が要る） ----
+  // 型名から型を引く。探す順: 既定ライブラリ → addrHint のイメージ → 全イメージ横断。
+  // 見つかれば型を返し owner に DwarfTypes を入れる。無ければ nullptr。
+  const DwType* findType(const std::string& name, const DwarfTypes*& owner, uint64_t addrHint = 0);
+  // 型名の一覧（集約型/enum/typedef）。imgName 空なら主実行ファイル。filter で部分一致（小文字化）。
+  std::vector<std::string> typeNames(const std::string& imgName, const std::string& filter);
+  // :struct <型名>,<addr>: addr のメモリを DWARF 型として展開した表示行（日本語ラベル。先頭は見出し）。
+  // 型が無ければ空（err に理由）。-g/dSYM 前提。停止中でなくても attach 中なら読める。
+  std::vector<std::string> structDump(const std::string& typeName, uint64_t addr, std::string& err);
+
+  // :what <addr>: アドレスの正体推定（イメージ/セグメント/セクション・VM リージョン・vtable/文字列・
+  // ポインタ先）を日本語ラベル付きの行で返す（先頭は "0x.. の正体:" 見出し）。
+  std::vector<std::string> whatIs(uint64_t addr);
+  // :map: libc++ std::map/std::set の __tree を走査してノード/値をダンプした行を返す。title に見出し。
+  std::vector<std::string> mapWalk(uint64_t treeAddr, const std::string& spec, uint64_t valoff,
+                                   long wantNodes, long derefBytes, std::string& title);
+
+  // addr から len バイトを「読めない範囲があってもエラーにせず」読む。読めたバイトは readable[i]=1、
+  // 読めないページは 0（buf はゼロ）。ページ境界ごとにプローブ。:struct / :map が使う。
+  void readMemoryTolerant(uint64_t addr, uint8_t* buf, std::vector<char>& readable, size_t len);
+
   // ロード済み全イメージのシンボルをバックグラウンドで先読み・キャッシュする（一度だけ起動。冪等）。
   // 無効化は warmer().setEnabled(false)。
   void warmSymbols();

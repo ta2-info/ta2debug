@@ -135,6 +135,10 @@ private:
         if (auto ex = std::get_if<ExamineResult>(&res.payload)) { lastExAddr_ = ex->nextAddr; haveLastEx_ = true; emit(report_.examine(*ex)); }
         break;
       }
+      case UiAction::ShowLines: {
+        if (auto lr = std::get_if<LinesResult>(&res.payload)) { if (!lr->title.empty()) emit1(lr->title); emit(lr->lines); }
+        break;
+      }
       default: break;
     }
   }

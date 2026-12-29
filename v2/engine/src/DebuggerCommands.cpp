@@ -725,5 +725,57 @@ void Debugger::exec(RequestId id, cmd::SetDisasmSyntax& c) {
   finishOk(id, Msg::of(MsgId::SyntaxSet).str("name", c.intel ? "Intel" : "AT&T"));
 }
 
+void Debugger::exec(RequestId id, cmd::StructDump& c) {
+  if (!session_.isAttached()) { finishErr(id, Msg::of(MsgId::ErrNeedAttach)); return; }
+  std::string typeName = c.typeName;
+  evalThen(id, c.at, [this, id, typeName](bool ok, uint64_t addr, const Msg& eerr) {
+    if (!ok) { finishErr(id, exprError(eerr)); return; }
+    std::string err;
+    std::vector<std::string> lines = session_.structDump(typeName, addr, err);
+    if (lines.empty()) { finishErr(id, Msg::of(MsgId::ErrTypeNotFound).str("detail", err)); return; }
+    CommandResult r; r.ok = true; r.value = addr;
+    LinesResult lr; lr.title = lines.front(); lr.lines.assign(lines.begin() + 1, lines.end());
+    r.payload = std::move(lr);
+    finish(id, std::move(r));
+  });
+}
+
+void Debugger::exec(RequestId id, cmd::TypeList& c) {
+  if (!session_.isAttached()) { finishErr(id, Msg::of(MsgId::ErrNeedAttach)); return; }
+  std::vector<std::string> names = session_.typeNames(c.image, c.filter);
+  CommandResult r; r.ok = true;
+  LinesResult lr;
+  if (names.empty()) { lr.title = ""; lr.lines.push_back("(型名なし。-g/dSYM 付きビルド？ ライブラリ指定も試す)"); }
+  else { char t[64]; snprintf(t, sizeof(t), "型名 %zu 件", names.size()); lr.title = t; lr.lines = std::move(names); }
+  r.payload = std::move(lr);
+  finish(id, std::move(r));
+}
+
+void Debugger::exec(RequestId id, cmd::WhatIs& c) {
+  if (!session_.isAttached()) { finishErr(id, Msg::of(MsgId::ErrNeedAttach)); return; }
+  evalThen(id, c.at, [this, id](bool ok, uint64_t addr, const Msg& eerr) {
+    if (!ok) { finishErr(id, exprError(eerr)); return; }
+    std::vector<std::string> lines = session_.whatIs(addr);
+    CommandResult r; r.ok = true; r.value = addr;
+    LinesResult lr; if (!lines.empty()) { lr.title = lines.front(); lr.lines.assign(lines.begin() + 1, lines.end()); }
+    r.payload = std::move(lr);
+    finish(id, std::move(r));
+  });
+}
+
+void Debugger::exec(RequestId id, cmd::MapWalk& c) {
+  if (!session_.isAttached()) { finishErr(id, Msg::of(MsgId::ErrNeedAttach)); return; }
+  std::string spec = c.spec; uint64_t valoff = c.valoff; long nodes = c.nodes; long deref = c.derefBytes;
+  evalThen(id, c.at, [this, id, spec, valoff, nodes, deref](bool ok, uint64_t addr, const Msg& eerr) {
+    if (!ok) { finishErr(id, exprError(eerr)); return; }
+    std::string title;
+    std::vector<std::string> lines = session_.mapWalk(addr, spec, valoff, nodes, deref, title);
+    CommandResult r; r.ok = true; r.value = addr;
+    LinesResult lr; lr.title = title; lr.lines = std::move(lines);
+    r.payload = std::move(lr);
+    finish(id, std::move(r));
+  });
+}
+
 } // namespace engine
 } // namespace ta2

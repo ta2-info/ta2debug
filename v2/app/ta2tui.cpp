@@ -328,6 +328,9 @@ private:
           openOverlay("x", report_.examine(*ex));
         }
         break;
+      case UiAction::ShowLines:
+        if (auto lr = std::get_if<LinesResult>(&res.payload)) openOverlay(lr->title, lr->lines);
+        break;
       case UiAction::GotoDisasm:
         if (res.value) cursor_ = *res.value;
         break;

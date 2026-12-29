@@ -60,6 +60,7 @@ struct UiAction {
     ShowSymbol,           // :sym（value + where）
     ShowExamine,          // :x / バッチの :dis（payload の ExamineResult。続きは nextAddr から）
     GotoDisasm,           // TUI の :dis <式>（value へペインを移動。完了時に Stopped を再確認すること）
+    ShowLines,            // :struct / :types / :what / :map（payload の LinesResult を title 付きで表示）
   } kind = None;
   std::string text;
   std::string text2;

@@ -4,8 +4,10 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <vector>
 
+#include <unistd.h>
 #include <dlfcn.h>
 #include <libkern/OSByteOrder.h>
 #include <mach/mach_vm.h>
@@ -457,6 +459,220 @@ TargetSession::NonZeroResult TargetSession::scanNonZero(uint64_t start, uint64_t
 
 bool TargetSession::evalReadRegister(const std::string& loweredName, uint64_t& out) {
   return target_.arch().readRegisterByName(stepper_.stopState().data(), loweredName, out);
+}
+
+// ===== DWARF 型による構造体ダンプ（:struct / :types。v1 main.cpp の dw* 一式を移植） =====
+namespace {
+
+// typedef/const/volatile を剥がして実体の型へ（循環ガード付き）。
+const DwType* dwStrip(const DwarfTypes* tt, const DwType* t) {
+  for (int g = 0; t && g < 64; g++) {
+    if (t->kind == DwType::Typedef || t->kind == DwType::Const || t->kind == DwType::Volatile)
+      t = tt->at(t->ref);
+    else break;
+  }
+  return t;
+}
+// 型の表示名（int / char * / struct Foo / Foo[8] など）。
+std::string dwTypeName(const DwarfTypes* tt, const DwType* t, int depth = 0) {
+  if (!t) return "void";
+  if (depth > 16) return "...";
+  switch (t->kind) {
+    case DwType::Base: return t->name.empty() ? "?" : t->name;
+    case DwType::Typedef: return t->name.empty() ? dwTypeName(tt, tt->at(t->ref), depth + 1) : t->name;
+    case DwType::Const: return "const " + dwTypeName(tt, tt->at(t->ref), depth + 1);
+    case DwType::Volatile: return "volatile " + dwTypeName(tt, tt->at(t->ref), depth + 1);
+    case DwType::Pointer: return dwTypeName(tt, tt->at(t->ref), depth + 1) + " *";
+    case DwType::Struct: return "struct " + (t->name.empty() ? std::string("{…}") : t->name);
+    case DwType::Union: return "union " + (t->name.empty() ? std::string("{…}") : t->name);
+    case DwType::Class: return t->name.empty() ? std::string("class{…}") : t->name;
+    case DwType::Enum: return "enum " + (t->name.empty() ? std::string("{…}") : t->name);
+    case DwType::Array: { std::string e = dwTypeName(tt, tt->at(t->ref), depth + 1);
+      return e + "[" + (t->arrayCount ? std::to_string(t->arrayCount) : std::string()) + "]"; }
+    default: return "?";
+  }
+}
+uint64_t dwSizeOf(const DwarfTypes* tt, const DwType* t) {
+  const DwType* s = dwStrip(tt, t);
+  if (!s) return 0;
+  if (s->kind == DwType::Array) { uint64_t es = dwSizeOf(tt, tt->at(s->ref)); return es * s->arrayCount; }
+  return s->byteSize;
+}
+uint64_t dwReadUInt(const uint8_t* p, int n) { uint64_t v = 0; for (int i = 0; i < n && i < 8; i++) v |= (uint64_t)p[i] << (8*i); return v; }
+// 基本型/ポインタ/enum のスカラ値を整形。describe はポインタ注記用（空可）。
+std::string dwFormatScalar(const DwarfTypes* tt, const DwType* s, const uint8_t* p,
+                           const std::function<std::string(uint64_t)>& describe) {
+  char b[160];
+  if (s->kind == DwType::Pointer) {
+    uint64_t v = dwReadUInt(p, s->byteSize ? (int)s->byteSize : 8);
+    std::string w = v ? describe(v) : std::string();
+    snprintf(b, sizeof(b), "0x%llx", (unsigned long long)v);
+    return std::string(b) + (w.empty() ? "" : ("  " + w));
+  }
+  if (s->kind == DwType::Enum) {
+    int n = s->byteSize ? (int)s->byteSize : 4;
+    uint64_t u = dwReadUInt(p, n); int64_t sv = u;
+    if (n < 8 && (u & (1ULL << (n*8 - 1)))) sv = u | ~((1ULL << (n*8)) - 1);
+    for (const auto& e : s->enums) if (e.value == sv) return e.name + " (" + std::to_string(sv) + ")";
+    return std::to_string(sv);
+  }
+  int n = s->byteSize ? (int)s->byteSize : 4;
+  uint64_t u = dwReadUInt(p, n);
+  switch (s->encoding) {
+    case 0x02: return u ? "true" : "false";
+    case 0x04: { if (n == 4) { float f; uint32_t x=(uint32_t)u; memcpy(&f,&x,4); snprintf(b,sizeof(b),"%g",(double)f); }
+                 else { double d; memcpy(&d,&u,8); snprintf(b,sizeof(b),"%g",d); } return b; }
+    case 0x06: case 0x08: { uint8_t c=(uint8_t)u;
+                 if (c>=0x20 && c<0x7f) snprintf(b,sizeof(b),"0x%02x '%c'",c,(char)c); else snprintf(b,sizeof(b),"0x%02x",c); return b; }
+    case 0x05: { int64_t sv=u; if (n<8 && (u & (1ULL<<(n*8-1)))) sv = u | ~((1ULL<<(n*8))-1);
+                 snprintf(b,sizeof(b),"%lld (0x%llx)",(long long)sv,(unsigned long long)u); return b; }
+    case 0x07: snprintf(b,sizeof(b),"%llu (0x%llx)",(unsigned long long)u,(unsigned long long)u); return b;
+    case 0x01: snprintf(b,sizeof(b),"0x%llx",(unsigned long long)u); return b;
+    default:   snprintf(b,sizeof(b),"0x%llx",(unsigned long long)u); return b;
+  }
+}
+bool dwIsCharBase(const DwType* s) {
+  return s && s->kind == DwType::Base && (s->encoding == 0x06 || s->encoding == 0x08 ||
+         (s->byteSize == 1 && (s->name == "char" || s->name == "signed char" || s->name == "unsigned char")));
+}
+const int kDwMaxDepth = 6, kDwArrayCap = 32, kDwLineCap = 4000;
+// 1 つの値（スカラ/構造体/共用体/配列/ビットフィールド）を off から整形して out へ。
+// v2 の DwType は基底クラス(bases)を持たないため、継承展開は行わない（メンバのみ）。
+void dwEmit(std::vector<std::string>& out, const DwarfTypes* tt, const DwType* t,
+            const uint8_t* buf, const std::vector<char>& ok, size_t off,
+            const std::string& label, int indent, int depth,
+            const std::function<std::string(uint64_t)>& describe) {
+  if ((int)out.size() >= kDwLineCap) return;
+  std::string pad(indent, ' ');
+  const DwType* s = dwStrip(tt, t);
+  if (!s) { out.push_back(pad + label + " = <型不明>"); return; }
+  if (s->kind == DwType::Struct || s->kind == DwType::Union || s->kind == DwType::Class) {
+    out.push_back(pad + label + " {");
+    if (depth >= kDwMaxDepth) { out.push_back(pad + "  …（深さ上限）"); out.push_back(pad + "}"); return; }
+    for (const auto& m : s->members) {
+      std::string nm = m.name.empty() ? std::string("(無名)") : m.name;
+      if (m.isBit) {
+        uint64_t bitpos = (uint64_t)m.offset * 8 + (uint64_t)m.bitOffset;
+        uint64_t val = 0; bool rdok = true;
+        for (int i = 0; i < m.bitSize; i++) { uint64_t bp = bitpos + i; size_t byi = off + bp/8;
+          if (byi >= ok.size() || !ok[byi]) { rdok = false; break; }
+          if (buf[byi] >> (bp%8) & 1) val |= (1ULL << i); }
+        char bl[96]; snprintf(bl, sizeof(bl), "+0x%llx %s %s", (unsigned long long)(bitpos/8),
+                              dwTypeName(tt, tt->at(m.type)).c_str(), nm.c_str());
+        out.push_back(pad + "  " + std::string(bl) + " : " + std::to_string(m.bitSize) + "ビット = "
+                      + (rdok ? std::to_string(val) : std::string("<読めない>")));
+        continue;
+      }
+      char hb[96]; snprintf(hb, sizeof(hb), "+0x%llx %s", (unsigned long long)m.offset, dwTypeName(tt, tt->at(m.type)).c_str());
+      dwEmit(out, tt, tt->at(m.type), buf, ok, off + m.offset, std::string(hb) + " " + nm, indent + 2, depth + 1, describe);
+      if ((int)out.size() >= kDwLineCap) { out.push_back(pad + "  …（出力上限）"); break; }
+    }
+    out.push_back(pad + "}");
+    return;
+  }
+  if (s->kind == DwType::Array) {
+    const DwType* elem = tt->at(s->ref);
+    const DwType* es = dwStrip(tt, elem);
+    uint64_t esz = dwSizeOf(tt, elem);
+    uint64_t cnt = s->arrayCount;
+    if (dwIsCharBase(es)) {
+      std::string str; bool rdok = true;
+      for (uint64_t i = 0; i < cnt && i < 4096; i++) { size_t bi = off + i; if (bi >= ok.size() || !ok[bi]) { rdok = false; break; }
+        uint8_t c = buf[bi]; if (c == 0) break; str += (c >= 0x20 && c < 0x7f) ? (char)c : '.'; }
+      out.push_back(pad + label + " = \"" + str + "\"" + (rdok ? "" : " …<一部読めない>"));
+      return;
+    }
+    out.push_back(pad + label + " {");
+    if (depth >= kDwMaxDepth || esz == 0) { out.push_back(pad + "  …"); out.push_back(pad + "}"); return; }
+    for (uint64_t i = 0; i < cnt && i < (uint64_t)kDwArrayCap; i++) {
+      dwEmit(out, tt, elem, buf, ok, off + (size_t)(i*esz), "[" + std::to_string(i) + "]", indent + 2, depth + 1, describe);
+      if ((int)out.size() >= kDwLineCap) break;
+    }
+    if (cnt > (uint64_t)kDwArrayCap) out.push_back(pad + "  …（" + std::to_string(cnt) + " 要素中 " + std::to_string(kDwArrayCap) + " まで）");
+    out.push_back(pad + "}");
+    return;
+  }
+  uint64_t sz = s->byteSize ? s->byteSize : (s->kind == DwType::Pointer ? 8 : 4);
+  bool rdok = true;
+  for (uint64_t i = 0; i < sz; i++) { size_t bi = off + i; if (bi >= ok.size() || !ok[bi]) { rdok = false; break; } }
+  out.push_back(pad + label + " = " + (rdok ? dwFormatScalar(tt, s, buf + off, describe) : std::string("<読めない>")));
+}
+
+} // namespace
+
+void TargetSession::readMemoryTolerant(uint64_t addr, uint8_t* buf, std::vector<char>& readable, size_t len) {
+  readable.assign(len, 0);
+  int ps = getpagesize(); if (ps <= 0) ps = 4096;
+  size_t i = 0;
+  while (i < len) {
+    uint64_t a = addr + i;
+    size_t toEnd = (size_t)ps - (size_t)(a % (uint64_t)ps);
+    size_t chunk = std::min(len - i, toEnd);
+    size_t got = 0;
+    if (target_.readMemory(a, buf + i, chunk, &got) && got == chunk)
+      for (size_t k = 0; k < chunk; k++) readable[i + k] = 1;
+    i += chunk;
+  }
+}
+
+const DwType* TargetSession::findType(const std::string& name, const DwarfTypes*& owner, uint64_t addrHint) {
+  owner = nullptr;
+  auto tryImg = [&](const Image* im) -> const DwType* {
+    if (!im) return nullptr;
+    DwarfLines* dl = linesForImage(*im);
+    if (!dl) return nullptr;
+    const DwType* t = dl->types().byName(name);
+    if (t) { owner = &dl->types(); return t; }
+    return nullptr;
+  };
+  if (const DwType* t = tryImg(defaultLibImage())) return t;
+  if (addrHint) if (const DwType* t = tryImg(images_.byAddress(addrHint))) return t;
+  for (const auto& im : images_.images()) if (const DwType* t = tryImg(&im)) return t;
+  return nullptr;
+}
+
+std::vector<std::string> TargetSession::typeNames(const std::string& imgName, const std::string& filter) {
+  std::vector<std::string> out;
+  const Image* im = imgName.empty() ? images_.mainExecutable() : images_.byName(imgName);
+  if (!im) return out;
+  DwarfLines* dl = linesForImage(*im);
+  if (!dl) return out;
+  std::vector<std::string> all;
+  dl->types().names(all);
+  std::string lf = filter;
+  std::transform(lf.begin(), lf.end(), lf.begin(), [](unsigned char c){ return (char)std::tolower(c); });
+  for (auto& n : all) {
+    if (!lf.empty()) {
+      std::string h = n; std::transform(h.begin(), h.end(), h.begin(), [](unsigned char c){ return (char)std::tolower(c); });
+      if (h.find(lf) == std::string::npos) continue;
+    }
+    out.push_back(n);
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+// whatIs / mapWalk は後続ウェーブで実装（今はスタブ）。
+std::vector<std::string> TargetSession::whatIs(uint64_t /*addr*/) { return {}; }
+std::vector<std::string> TargetSession::mapWalk(uint64_t, const std::string&, uint64_t, long, long, std::string&) { return {}; }
+
+std::vector<std::string> TargetSession::structDump(const std::string& typeName, uint64_t addr, std::string& err) {
+  std::vector<std::string> out;
+  const DwarfTypes* tt = nullptr;
+  const DwType* root = findType(typeName, tt, addr);
+  if (!root || !tt) { err = "型が見つからない: " + typeName + "（-g/dSYM 付きビルド？ :types で一覧）"; return out; }
+  uint64_t sz = dwSizeOf(tt, root);
+  if (sz == 0) sz = 8;
+  if (sz > (1u << 16)) sz = (1u << 16); // 64KB 上限
+  std::vector<uint8_t> buf((size_t)sz, 0); std::vector<char> okr;
+  readMemoryTolerant(addr, buf.data(), okr, (size_t)sz);
+  char th[224]; snprintf(th, sizeof(th), "型 %s @ 0x%llx （%llu バイト）",
+                         dwTypeName(tt, root).c_str(), (unsigned long long)addr, (unsigned long long)sz);
+  out.push_back(th);
+  auto describe = [this](uint64_t v) { return describePtr(v); };
+  dwEmit(out, tt, root, buf.data(), okr, 0, dwTypeName(tt, root), 0, 0, describe);
+  if (out.size() == 1) out.push_back("(表示するものがありません)");
+  return out;
 }
 
 } // namespace ta2

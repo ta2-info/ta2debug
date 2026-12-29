@@ -63,6 +63,14 @@ struct RestoreText { std::string image; };           // restoretext [イメー�
 struct Call { AddrSpec callee; std::vector<AddrSpec> args; };
 // nz: 範囲に 0 以外のバイトがあるか探す。second は sizeMode ならサイズ、そうでなければ終了アドレス。
 struct ScanNonZero { AddrSpec at; AddrSpec second; bool sizeMode = false; };
+// :struct <型名>,<式>。式を評価したアドレスのメモリを DWARF 型として展開（結果は LinesResult）。
+struct StructDump { std::string typeName; AddrSpec at; };
+// :types [ライブラリ] [絞込]。型名一覧（結果は LinesResult）。
+struct TypeList { std::string image; std::string filter; };
+// :what <式>。アドレスの正体推定（結果は LinesResult）。
+struct WhatIs { AddrSpec at; };
+// :map[/書式] <tree式> [値オフセット] [件数] [ポインタ先バイト数]。libc++ std::map/std::set の __tree 走査（結果は LinesResult）。
+struct MapWalk { AddrSpec at; std::string spec; uint64_t valoff = 0x20; long nodes = -1; long derefBytes = 0; };
 
 } // namespace cmd
 
@@ -75,7 +83,8 @@ using Command = std::variant<
   cmd::SetAnnotation, cmd::RemoveAnnotation, cmd::AutoAnnotate, cmd::SetDefaultLib,
   cmd::SyscallWatch, cmd::SyscallWatchOff, cmd::SyscallStop, cmd::SyscallStopOff,
   cmd::Evaluate, cmd::Describe, cmd::Examine, cmd::SetDisasmSyntax, cmd::ScanNonZero,
-  cmd::RestoreText, cmd::Call>;
+  cmd::RestoreText, cmd::Call,
+  cmd::StructDump, cmd::TypeList, cmd::WhatIs, cmd::MapWalk>;
 
 } // namespace engine
 } // namespace ta2

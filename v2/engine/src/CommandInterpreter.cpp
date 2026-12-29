@@ -475,6 +475,52 @@ ParseResult hCall(Ctx c) {
   return posted(c, call);
 }
 
+// ---- 型・メモリ構造（struct / types / what / map）。結果は LinesResult→ShowLines ----
+
+UiAction showLines() { return action(UiAction::ShowLines); }
+
+// :struct <型名>,<式>
+ParseResult hStruct(Ctx c) {
+  auto parts = splitComma(c.arg, 2);
+  if (parts.size() < 2) return usage(c);
+  std::string tname = trimStr(parts[0]);
+  for (const char* pre : {"struct ", "union ", "enum ", "class "}) {
+    size_t n = strlen(pre); if (tname.rfind(pre, 0) == 0) { tname = trimStr(tname.substr(n)); break; }
+  }
+  if (tname.empty()) return usage(c);
+  cmd::StructDump s; s.typeName = tname; s.at = AddrSpec(trimStr(parts[1]));
+  return posted(c, s, showLines());
+}
+// :types [ライブラリ] [絞込]
+ParseResult hTypes(Ctx c) {
+  auto toks = splitWords(c.arg);
+  cmd::TypeList t;
+  if (toks.size() >= 1) t.image = toks[0];
+  if (toks.size() >= 2) t.filter = toks[1];
+  return posted(c, t, showLines());
+}
+// :what <式>
+ParseResult hWhat(Ctx c) {
+  if (trimStr(c.arg).empty()) return usage(c);
+  cmd::WhatIs w; w.at = AddrSpec(trimStr(c.arg));
+  return posted(c, w, showLines());
+}
+// :map[/書式] <tree式> [値オフセット=0x20] [件数|-] [ポインタ先バイト数]
+ParseResult hMap(Ctx c) {
+  cmd::MapWalk m;
+  // "map/8xg ..." でも "map /8xg ..." でも可（hExamine と同じ扱い）。書式部は値表示用。
+  std::string spec; if (c.cmd.size() > 3) spec = c.cmd.substr(3); // "map/..." 形式
+  auto toks = splitWords(c.arg);
+  if (spec.empty() && !toks.empty() && !toks[0].empty() && toks[0][0] == '/') { spec = toks[0].substr(1); toks.erase(toks.begin()); }
+  if (toks.empty()) return usage(c);
+  m.spec = spec;
+  m.at = AddrSpec(toks[0]);
+  if (toks.size() > 1) m.valoff = parseNum(toks[1]);
+  if (toks.size() > 2 && toks[2] != "-" && toks[2] != "*") m.nodes = (long)parseNum(toks[2]);
+  if (toks.size() > 3) { long d = (long)parseNum(toks[3]); if (d < 0) d = 0; if (d > 4096) d = 4096; m.derefBytes = d; }
+  return posted(c, m, showLines());
+}
+
 // ---- syscall ----
 
 // "list [語|mach[:語]]" なら有効名の一覧（監視の有無・attach の有無に関係なく使える）。
@@ -571,6 +617,10 @@ std::vector<CommandSpec> buildTable() {
     {"img",     {"libs"},    {"img", "libs"},       G::Inspect, "",                     N, MsgId::HelpImg, A | U, hImages},
     {"seg",     {},          {"seg"},               G::Inspect, "[image]",              N, MsgId::HelpSeg, A | U | T, hSegments},
     {"syms",    {},          {"syms"},              G::Inspect, "[image [filter]]",     N, MsgId::HelpSyms, A | U | T, hSymbols},
+    {"struct",  {"pt"},      {"struct", "pt"},      G::Inspect, "<type>,<expr>",        MsgId::UsageStruct, MsgId::HelpStruct, A | T, hStruct},
+    {"types",   {},          {"types"},             G::Inspect, "[image [filter]]",     N, MsgId::HelpTypes, A | T, hTypes},
+    {"what",    {"whatis", "w?"}, {"what", "whatis"}, G::Inspect, "<expr>",             MsgId::UsageWhat, MsgId::HelpWhat, A | T, hWhat},
+    {"map",     {},          {"map"},               G::Inspect, "[/fmt] <tree-expr> [valoff] [count] [deref-bytes]", MsgId::UsageMap, MsgId::HelpMap, A | T | X, hMap},
     {"uselib",  {},          {"uselib"},            G::Inspect, "[name|-]",             N, MsgId::HelpUselib, T, hUselib},
     {"where",   {"backtrace", "frames"},        {}, G::Inspect, "",                     N, MsgId::HelpWhere, S | U | B, hWhere},
     // --- 書き換え ---
