@@ -213,6 +213,7 @@ private:
   void exec(RequestId id, cmd::TypeList& c);
   void exec(RequestId id, cmd::WhatIs& c);
   void exec(RequestId id, cmd::MapWalk& c);
+  void exec(RequestId id, cmd::FuncSize& c);
 
   EngineOptions opts_;
   // メンバの並び = 生成順。inbox_ は session_（SessionSink& を握る）より先、サービスは session_ の後。

@@ -257,6 +257,16 @@ public:
     return InsnKind::Other;
   }
 
+  int functionPrologueInsns(const std::string* m, const std::string* o, size_t n, size_t i) const override {
+    auto has = [](const std::string& s, const char* k) { return s.find(k) != std::string::npos; };
+    if (i >= n) return 0;
+    if (m[i] != "stp" || !has(o[i], "x29") || !has(o[i], "x30") || !has(o[i], "sp")) return 0;
+    if (i + 1 < n && (m[i+1] == "mov" || m[i+1] == "add") && has(o[i+1], "x29") && has(o[i+1], "sp"))
+      return 2;
+    return 1;
+  }
+  uint64_t functionAlignment() const override { return 4; } // arm64 は命令長 4
+
   // --- v2 追加（設計書 §9.2） ---
   // (1) syscall 番号: x16 が負なら Mach トラップ（番号は絶対値）、非負なら BSD syscall
   //     （下位 24bit）。v1 の Session::syscallAtStop にあった判定の arm64 側。

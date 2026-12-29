@@ -157,6 +157,16 @@ public:
   std::vector<std::string> mapWalk(uint64_t treeAddr, const std::string& spec, uint64_t valoff,
                                    long wantNodes, long derefBytes, std::string& title);
 
+  // :fnsize: 関数サイズ推定の結果。start/end は実行時アドレス。size = end - start。
+  struct FuncExtent {
+    bool ok = false;
+    uint64_t start = 0, end = 0, size = 0, rawEnd = 0;
+    std::string name, image, method, note;
+  };
+  FuncExtent estimateFuncSize(uint64_t addr);
+  // :fnsize の表示行（日本語ラベル。先頭が見出し）。推定不能なら空（err に理由）。停止中に呼ぶ。
+  std::vector<std::string> funcSizeLines(uint64_t addr, std::string& err);
+
   // addr から len バイトを「読めない範囲があってもエラーにせず」読む。読めたバイトは readable[i]=1、
   // 読めないページは 0（buf はゼロ）。ページ境界ごとにプローブ。:struct / :map が使う。
   void readMemoryTolerant(uint64_t addr, uint8_t* buf, std::vector<char>& readable, size_t len);

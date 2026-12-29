@@ -1025,6 +1025,116 @@ std::vector<std::string> TargetSession::mapWalk(uint64_t treeAddr, const std::st
   return out;
 }
 
+// ===== :fnsize（関数サイズ推定。v1 Session::estimateFuncSize を移植） =====
+TargetSession::FuncExtent TargetSession::estimateFuncSize(uint64_t addr) {
+  FuncExtent r;
+  const Image* img = images_.byAddress(addr);
+  if (!img) { r.note = "アドレスがどのイメージにも属しません（スタック/ヒープ等）"; return r; }
+  r.image = img->name;
+
+  uint64_t secEnd = 0;
+  if (const Section* sec = img->sectionAt(addr)) secEnd = sec->addr + img->slide + sec->size;
+  else if (img->textSize)                        secEnd = img->loadAddr + img->textSize;
+
+  const auto& syms = symbols_.forImage(*img);
+  const Symbol* anchorSym = symbols_.byAddress(*img, addr);
+  uint64_t anchor = anchorSym ? anchorSym->addr : addr;
+  if (!anchorSym) r.note = "先頭シンボル不明（アドレスから推定）。";
+
+  uint64_t scanEnd = secEnd;
+  if (!scanEnd || scanEnd <= anchor) scanEnd = anchor + 0x20000;
+  size_t cap = (size_t)(scanEnd - anchor);
+  if (cap > 0x20000) cap = 0x20000;
+  std::vector<uint8_t> code(cap);
+  if (!target_.readMemory(anchor, code.data(), cap)) { r.note += "コード読取に失敗しました"; return r; }
+  breaks().maskInto(anchor, code.data(), cap);
+
+  Disassembler dis(target_.arch());
+  auto insns = dis.disasm(code.data(), cap, anchor, 200000);
+  std::vector<std::string> mnem, ops;
+  mnem.reserve(insns.size()); ops.reserve(insns.size());
+  for (auto& in : insns) { mnem.push_back(in.mnemonic); ops.push_back(in.opStr); }
+  const size_t n = insns.size();
+  const uint64_t align = target_.arch().functionAlignment();
+
+  std::vector<uint64_t> bounds; bounds.push_back(anchor);
+  int headPro = n ? target_.arch().functionPrologueInsns(mnem.data(), ops.data(), n, 0) : 0;
+  for (size_t i = (headPro ? (size_t)headPro : 1); i < n; i++) {
+    if (!target_.arch().functionPrologueInsns(mnem.data(), ops.data(), n, i)) continue;
+    uint64_t a = insns[i].address;
+    if (align && (a % align) != 0) continue;
+    if (a != bounds.back()) bounds.push_back(a);
+  }
+
+  uint64_t start = anchor, proEnd = 0;
+  for (size_t i = 0; i < bounds.size(); i++) {
+    if (bounds[i] <= addr) start = bounds[i];
+    else { proEnd = bounds[i]; break; }
+  }
+  r.start = start;
+  if (const Symbol* ss = symbols_.byAddress(*img, start)) if (ss->addr == start) r.name = symbols_.displayName(*ss);
+
+  uint64_t nextSym = 0;
+  for (const auto& sy : syms) if (sy.addr > start && (!nextSym || sy.addr < nextSym)) nextSym = sy.addr;
+
+  uint64_t end = 0;
+  if (nextSym) { end = nextSym; r.method = "隣接シンボル差分"; }
+  if (proEnd && (!end || proEnd < end)) {
+    end = proEnd;
+    r.method = nextSym ? "プロローグ走査（シンボル境界より内側）" : "プロローグ走査";
+  }
+  if (!end) { end = (anchor + cap < scanEnd ? anchor + cap : scanEnd); r.method = "セクション終端（境界情報なし）"; }
+  r.rawEnd = end;
+
+  uint64_t trimmed = start;
+  for (size_t i = 0; i < n; i++) {
+    uint64_t a = insns[i].address, aend = a + insns[i].size;
+    if (a < start) continue;
+    if (aend > end) break;
+    const std::string& m = mnem[i];
+    // v2 の Disassembler は復号不能バイトで走査を止める（data 命令を出さない）ので、
+    // パディング判定はニーモニックのみで行う（nop 各種 / トラップ系）。
+    bool pad = m.rfind("nop", 0) == 0 ||
+               m == "int3" || m == "ud2" || m == "hlt" || m == "udf" || m == "brk";
+    if (!pad) trimmed = aend;
+  }
+  if (trimmed > start && trimmed < end) end = trimmed;
+
+  if (start == anchor && !headPro && r.method.rfind("プロローグ", 0) == 0) {
+    r.note += (r.note.empty() ? "" : " ");
+    r.note += "先頭にフレーム構築が無く（leaf/FPO か）、走査が過大になっている可能性。";
+  }
+
+  r.end = end; r.size = (end > start) ? end - start : 0; r.ok = true;
+  return r;
+}
+
+std::vector<std::string> TargetSession::funcSizeLines(uint64_t addr, std::string& err) {
+  std::vector<std::string> out;
+  FuncExtent e = estimateFuncSize(addr);
+  if (!e.ok) { err = "関数サイズを推定できません: " + e.note; return out; }
+  char who[96];
+  if (!e.name.empty()) snprintf(who, sizeof(who), "%s!%s", e.image.c_str(), e.name.c_str());
+  else                 snprintf(who, sizeof(who), "%s 0x%llx", e.image.c_str(), (unsigned long long)e.start);
+  char t[192];
+  snprintf(t, sizeof(t), "関数サイズ推定: %s = %llu バイト (0x%llx)",
+           who, (unsigned long long)e.size, (unsigned long long)e.size);
+  out.push_back(t);
+  char l[160];
+  snprintf(l, sizeof(l), "  範囲: 0x%llx .. 0x%llx", (unsigned long long)e.start, (unsigned long long)e.end);
+  out.push_back(l);
+  if (e.rawEnd > e.end) {
+    uint64_t span = e.rawEnd - e.start, pad = e.rawEnd - e.end;
+    char r2[160];
+    snprintf(r2, sizeof(r2), "  次境界まで: %llu バイト (0x%llx)  （末尾パディング %llu バイト込み）",
+             (unsigned long long)span, (unsigned long long)span, (unsigned long long)pad);
+    out.push_back(r2);
+  }
+  out.push_back("  根拠: " + e.method);
+  if (!e.note.empty()) out.push_back("  注意: " + e.note);
+  return out;
+}
+
 std::vector<std::string> TargetSession::structDump(const std::string& typeName, uint64_t addr, std::string& err) {
   std::vector<std::string> out;
   const DwarfTypes* tt = nullptr;

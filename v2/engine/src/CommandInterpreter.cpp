@@ -499,6 +499,12 @@ ParseResult hTypes(Ctx c) {
   if (toks.size() >= 2) t.filter = toks[1];
   return posted(c, t, showLines());
 }
+// :fnsize [式]（式省略時は停止 PC）
+ParseResult hFnsize(Ctx c) {
+  if (c.dbg.state() != RunState::Stopped) return errorResult(MsgId::ErrNotStopped);
+  cmd::FuncSize f; f.at = AddrSpec(trimStr(c.arg).empty() ? std::string("$pc") : trimStr(c.arg));
+  return posted(c, f, showLines());
+}
 // :what <式>
 ParseResult hWhat(Ctx c) {
   if (trimStr(c.arg).empty()) return usage(c);
@@ -620,6 +626,7 @@ std::vector<CommandSpec> buildTable() {
     {"syms",    {},          {"syms"},              G::Inspect, "[image [filter]]",     N, MsgId::HelpSyms, A | U | T, hSymbols},
     {"struct",  {"pt"},      {"struct", "pt"},      G::Inspect, "<type>,<expr>",        MsgId::UsageStruct, MsgId::HelpStruct, A | T, hStruct},
     {"types",   {},          {"types"},             G::Inspect, "[image [filter]]",     N, MsgId::HelpTypes, A | T, hTypes},
+    {"fnsize",  {"funcsize", "fsize"}, {"fnsize", "funcsize"}, G::Inspect, "[expr]",       N, MsgId::HelpFnsize, S | A | T, hFnsize},
     {"what",    {"whatis", "w?"}, {"what", "whatis"}, G::Inspect, "<expr>",             MsgId::UsageWhat, MsgId::HelpWhat, A | T, hWhat},
     {"map",     {},          {"map"},               G::Inspect, "[/fmt] <tree-expr> [valoff] [count] [deref-bytes]", MsgId::UsageMap, MsgId::HelpMap, A | T | X, hMap},
     {"uselib",  {},          {"uselib"},            G::Inspect, "[name|-]",             N, MsgId::HelpUselib, T, hUselib},

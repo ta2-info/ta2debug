@@ -148,6 +148,8 @@ TA2_MSG(BpSetOneshot,             "bp.set_oneshot",                "#{id} 一度
 TA2_MSG(BpHwSetOneshot,           "bp.hw_set_oneshot",             "#{id} 一度きり HW ブレイク設定 {addr}")
 TA2_MSG(BpOneshotDeleted,         "bp.oneshot_deleted",            "#{id} は一度きり: 自動削除")
 TA2_MSG(ErrNotImplemented,        "err.not_implemented",           "未実装です")
+TA2_MSG(ErrDetail,                "err.detail",                    "{detail}")
+TA2_MSG(HelpFnsize,               "help.cmd.fnsize",               "関数サイズ推定（プロローグ走査＋隣接シンボル差分。停止中）")
 TA2_MSG(ErrTypeNotFound,          "err.type.not_found",            "型が見つからない")
 TA2_MSG(TitleTypes,               "title.types",                   "型名 {n} 件{detail}")
 TA2_MSG(TitleTypesNone,           "title.types_none",              "型名なし（-g/dSYM 付きビルド？）")

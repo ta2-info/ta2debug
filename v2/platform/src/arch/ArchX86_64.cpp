@@ -356,6 +356,15 @@ public:
     return InsnKind::Other;
   }
 
+  int functionPrologueInsns(const std::string* m, const std::string* o, size_t n, size_t i) const override {
+    auto has = [](const std::string& s, const char* k) { return s.find(k) != std::string::npos; };
+    if (i + 1 >= n) return 0;
+    if (m[i].rfind("push", 0) != 0 || !has(o[i], "rbp")) return 0;           // push %rbp
+    if (m[i+1].rfind("mov", 0) != 0 || !has(o[i+1], "rbp") || !has(o[i+1], "rsp")) return 0; // mov %rsp,%rbp
+    return 2;
+  }
+  uint64_t functionAlignment() const override { return 16; }
+
   // --- v2 追加（設計書 §9.2） ---
   // (1) syscall 番号: rax の bit24-31 がクラス（SYSCALL_CLASS_MACH=1 / SYSCALL_CLASS_UNIX=2）、
   //     下位 24bit が番号。v1 の Session::syscallAtStop にあった判定の x86 側。

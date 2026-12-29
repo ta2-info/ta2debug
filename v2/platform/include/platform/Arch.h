@@ -204,6 +204,15 @@ public:
   // --- 命令分類（Disassembler が capstone の汎用グループで call/ret を判定して渡す） ---
   virtual InsnKind classify(const std::string& mnemonic, bool isCallGroup, bool isRetGroup) const = 0;
 
+  // --- 関数プロローグ（フレーム構築）判定: 関数サイズ推定(:fnsize)で関数境界を探すのに使う ---
+  // 逆アセンブル済み命令列（ニーモニック mnem[] / オペランド ops[] を count 本）の index i が
+  // 「フレームポインタを立てる定型プロローグ」の先頭なら構成命令数を返す。違えば 0。
+  //   x86_64: push %rbp ; mov %rsp,%rbp → 2 / arm64: stp x29,x30,[sp...] [; mov/add x29,sp] → 1 or 2
+  virtual int functionPrologueInsns(const std::string* mnem, const std::string* ops,
+                                    size_t count, size_t i) const = 0;
+  // 関数先頭のアライメント境界（この倍数のアドレスだけを関数開始候補とみなす。誤検出抑制）。x86:16 / arm64:4。
+  virtual uint64_t functionAlignment() const = 0;
+
   // --- v2 追加: §9.2 の「Arch 抽象の外への漏れ」4 項目の受け口 ---
   // (1) syscall 番号レジスタの解釈（v1 は Session::syscallAtStop に両アーキの判定が混在）。
   //   x86: rax 上位バイトがクラス（1=Mach, 2=Unix）、下位 24bit が番号。
