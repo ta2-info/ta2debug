@@ -109,6 +109,16 @@ ParseResult hRun(Ctx c) {
   return posted(c, l, afterResume(c));
 }
 
+// runroot / runasroot: 降格せず対象を root のまま起動（root が要るプログラム向け）。run と同じだが keepRoot。
+ParseResult hRunRoot(Ctx c) {
+  if (c.dbg.attached()) return errorResult(MsgId::ErrAlreadyLaunched);
+  if (c.arg.empty()) return usage(c);
+  cmd::Launch l;
+  l.args = splitWords(c.arg);
+  l.keepRoot = true;
+  return posted(c, l, afterResume(c));
+}
+
 ParseResult hRestart(Ctx c) { return posted(c, cmd::Restart{}); }
 ParseResult hDetach(Ctx c) { return posted(c, cmd::Detach{}); }
 ParseResult hQuit(Ctx) { return ui(UiAction::Quit); }
@@ -592,6 +602,7 @@ std::vector<CommandSpec> buildTable() {
     // --- 対象 ---
     {"attach",  {},          {"attach"},            G::Target, "[pid]",                 N, MsgId::HelpAttach,  T, hAttach},
     {"run",     {"launch"},  {"run", "launch"},     G::Target, "<path> [args...]",      MsgId::UsageRun, MsgId::HelpRun, T | R, hRun},
+    {"runroot", {"runasroot"}, {"runroot", "runasroot"}, G::Target, "<path> [args...]",  MsgId::UsageRun, MsgId::HelpRunRoot, T | R, hRunRoot},
     {"restart", {"rerun"},   {"restart", "rerun"},  G::Target, "",                      N, MsgId::HelpRestart, R, hRestart},
     {"detach",  {},          {"detach"},            G::Target, "",                      N, MsgId::HelpDetach,  0, hDetach},
     {"q",       {"quit"},    {"quit"},              G::Target, "",                      N, MsgId::HelpQuit,    U, hQuit},

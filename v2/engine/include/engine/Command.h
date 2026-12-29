@@ -17,7 +17,7 @@ namespace engine {
 namespace cmd {
 
 struct Attach   { pid_t pid = 0; };
-struct Launch   { std::vector<std::string> args; };  // args[0] = 実行ファイルパス
+struct Launch   { std::vector<std::string> args; bool keepRoot = false; };  // args[0]=実行ファイルパス。keepRoot=runroot（降格しない）
 struct Restart  {};                                  // 同じ引数で起動し直し、ブレイクを引き継ぐ
 struct Detach   {};
 struct Continue {};

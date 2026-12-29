@@ -259,7 +259,8 @@ help.group.misc                = Misc
 
 # ---- help.cmd.* ----
 help.cmd.attach                = omit pid to choose from a process list
-help.cmd.run                   = launch a binary and debug it (stops before entry)
+help.cmd.run                   = launch a binary and debug it (stops before entry; under sudo drops the child to the invoking user)
+help.cmd.runroot               = like run but keep the target as root (no privilege drop; for programs that need root)
 help.cmd.restart               = relaunch a :run target with the same args and address (re-arms breakpoints)
 help.cmd.detach                = detach (an attached target keeps running; a :run child is terminated)
 help.cmd.quit                  = quit

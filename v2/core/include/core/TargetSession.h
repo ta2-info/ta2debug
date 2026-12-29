@@ -52,7 +52,7 @@ public:
   bool attach(pid_t pid, Msg& err);
   // バイナリを起動してデバッグ開始（START_SUSPENDED で起動し、メイン実行ファイルのエントリ点で
   // 止める。エントリ不明なら dyld エントリで止める）。停止は sink.onRawStop で届く。
-  bool launch(const std::string& path, char* const argv[], Msg& err);
+  bool launch(const std::string& path, char* const argv[], Msg& err, bool keepRoot = false);
   // 手放す。順序は v1 のまま: dtrace 停止 → 先読み停止 → 終了監視停止 → Stepper の後片付け
   // （例外スレッドへ Detach を渡して ack を待つ等）→ 例外ポート復元 → Target::detach。
   void detach();

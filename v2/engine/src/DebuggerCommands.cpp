@@ -51,17 +51,17 @@ void Debugger::exec(RequestId id, cmd::Attach& c) {
 
 // バイナリを起動してデバッグ開始。args[0]=実行ファイルパス、以降は対象への引数。
 // restoreSaved=true なら、永続化済みブレイクをエントリ停止後に自動で張り直す（設定で無効化可）。
-bool Debugger::doLaunch(const std::vector<std::string>& args, bool restoreSaved, Msg& msg) {
+bool Debugger::doLaunch(const std::vector<std::string>& args, bool restoreSaved, Msg& msg, bool keepRoot) {
   if (args.empty() || args[0].empty()) { msg = Msg::of(MsgId::ErrLaunchNoPath); return false; }
   std::vector<char*> cargv;
   for (const auto& s : args) cargv.push_back(const_cast<char*>(s.c_str()));
   cargv.push_back(nullptr);
   Msg err;
-  if (!session_.launch(args[0], cargv.data(), err)) {
+  if (!session_.launch(args[0], cargv.data(), err, keepRoot)) {
     msg = Msg::of(MsgId::ErrLaunchFailed).sub("error", err);
     return false;
   }
-  launchArgs_ = args; // 再起動（:restart）で同じ引数・同じアドレスで起動し直せるよう控える
+  launchArgs_ = args; launchKeepRoot_ = keepRoot; // 再起動（:restart）で同じ引数・権限で起動し直せるよう控える
   // 保存ブレイクの復元は dyld 完了後（エントリ停止）に行う。ここでは予約だけ。
   stops_.noteLaunch(restoreSaved && opts_.autoRestoreBreakpoints);
   // エントリへ走行中→Running、停止済み→Stopped（停止の中身は続く RawStop の処理で確定する）
@@ -73,7 +73,7 @@ bool Debugger::doLaunch(const std::vector<std::string>& args, bool restoreSaved,
 void Debugger::exec(RequestId id, cmd::Launch& c) {
   if (session_.isAttached()) { finishErr(id, Msg::of(MsgId::ErrAlreadyLaunched)); return; }
   Msg msg;
-  if (doLaunch(c.args, /*restoreSaved=*/true, msg)) finishOk(id, msg);
+  if (doLaunch(c.args, /*restoreSaved=*/true, msg, c.keepRoot)) finishOk(id, msg);
   else finishErr(id, msg);
 }
 
@@ -89,9 +89,9 @@ void Debugger::exec(RequestId id, cmd::Restart&) {
   if (oldpid > 0) { int st; while (waitpid(oldpid, &st, 0) < 0 && errno == EINTR) {} } // ゾンビ防止
   setState(RunState::Idle);
 
-  auto args = launchArgs_; // doLaunch が launchArgs_ を書き換えるので退避
+  auto args = launchArgs_; bool keepRoot = launchKeepRoot_; // doLaunch が両方書き換えるので退避
   Msg msg;
-  if (!doLaunch(args, /*restoreSaved=*/false, msg)) { // 控えたブレイクを自分で張り直すのでファイル復元はしない
+  if (!doLaunch(args, /*restoreSaved=*/false, msg, keepRoot)) { // 控えたブレイクを自分で張り直すのでファイル復元はしない
     emit(ev::BreakpointsChanged{});
     finishErr(id, msg);
     return;

@@ -58,7 +58,8 @@ bool TargetSession::attach(pid_t pid, Msg& err) {
   return true;
 }
 
-bool TargetSession::launch(const std::string& path, char* const argv[], Msg& err) {
+bool TargetSession::launch(const std::string& path, char* const argv[], Msg& err, bool keepRoot) {
+  target_.setLaunchKeepRoot(keepRoot); // runroot/runasroot なら降格しない
   if (!target_.launch(path, argv, err)) return false;
   stepper_.prepare();
   if (!installExceptionHandler(err)) {

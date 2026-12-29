@@ -31,6 +31,9 @@ public:
   // バイナリを一時停止状態で起動してアタッチ（START_SUSPENDED）。走り出す前に task を取る。
   // argv は末尾 nullptr 終端。子の stdout/stderr は <path>.ta2debug.log へ向ける。
   bool launch(const std::string& path, char* const argv[], Msg& err);
+  // 次の launch で子を root のまま起動する（runroot/runasroot）。既定 false＝sudo 時は呼び出しユーザへ降格。
+  void setLaunchKeepRoot(bool keep) { launchKeepRoot_ = keep; }
+  bool launchKeepRoot() const { return launchKeepRoot_; }
   // 手放す（自分で掛けた suspend は解除。タスクポートを deallocate。起動した子なら終了させる）。
   void detach();
 
@@ -82,6 +85,7 @@ private:
   std::unique_ptr<Arch> arch_;
   std::atomic<int> suspendCount_{0}; // consumer スレッドからも触る（dtrace stop 取り込み）ため atomic
   bool launched_ = false; // 自分で起動した子（detach 時に終了させる）
+  bool launchKeepRoot_ = false; // runroot/runasroot で true＝降格せず root のまま起動
 };
 
 } // namespace ta2

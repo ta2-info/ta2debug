@@ -169,7 +169,7 @@ private:
   bool stoppedLocked() { return state_.load() == RunState::Stopped && session_.isAttached() && session_.stepper().stopped(); }
   // 表示スレッド t（0=停止スレッド）のスレッド状態。停止中でなければ nullptr。
   const uint8_t* viewState(ThreadId t, std::vector<uint8_t>& buf);
-  bool doLaunch(const std::vector<std::string>& args, bool restoreSaved, Msg& msg);
+  bool doLaunch(const std::vector<std::string>& args, bool restoreSaved, Msg& msg, bool keepRoot = false);
   void withBreakId(RequestId id, const BpRef& ref, std::function<void(int)> fn);
   void resume(RequestId id, StopProcessor::Resume how);
 
@@ -233,6 +233,7 @@ private:
   std::atomic<RequestId> nextRequest_{1};
   StopInfo stopInfo_;                  // 直近の確定停止（stateMu_ 下）
   std::vector<std::string> launchArgs_;// 直近に :run で起動した対象の引数（再起動用）
+  bool launchKeepRoot_ = false;        // 直近 launch の keepRoot（runroot）。:restart で引き継ぐ
   std::vector<InboxItem> deferred_;    // ジョブ走行中に来た RawStop / TargetExited（ジョブ完了後に処理）
   std::vector<PendingNameInfo> pendingNames_; // 名前で予約した未解決ブレイク（未ロード待ち）
   int pendingNameSeq_ = 0;             // 予約番号の採番
