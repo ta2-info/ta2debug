@@ -285,11 +285,11 @@ std::vector<std::string> TextReport::examine(const ExamineResult& ex) const {
   return out;
 }
 
-std::vector<std::string> TextReport::help() const {
+std::vector<std::string> TextReport::commandList(const std::string& prefix, bool skipBatchOnly) const {
   std::vector<std::string> out;
-  out.push_back(tr_.tr(Msg::of(MsgId::UiHelpTitle).str("app", appName_)));
   for (const auto& sp : CommandInterpreter::table()) {
-    std::string line = std::string("  ") + sp.name;
+    if (skipBatchOnly && (sp.flags & engine::CommandSpec::BatchOnly)) continue; // TUI で : 打ちできないもの
+    std::string line = std::string("  ") + prefix + sp.name;
     if (sp.args && sp.args[0]) line += std::string(" ") + sp.args;
     if (sp.help != MsgId::None) {
       std::string h = tr_.tr(Msg::of(sp.help));
@@ -297,6 +297,14 @@ std::vector<std::string> TextReport::help() const {
     }
     out.push_back(line);
   }
+  return out;
+}
+
+std::vector<std::string> TextReport::help() const {
+  std::vector<std::string> out;
+  out.push_back(tr_.tr(Msg::of(MsgId::UiHelpTitle).str("app", appName_)));
+  auto cmds = commandList("");
+  out.insert(out.end(), cmds.begin(), cmds.end());
   return out;
 }
 

@@ -53,7 +53,11 @@ public:
   std::vector<std::string> symbols(const engine::SymbolPage& sp) const;
   std::vector<std::string> annotations(const engine::AnnotationList& al) const;
   std::vector<std::string> examine(const ExamineResult& ex) const; // x / dis（Classic/Values/Strings/Insns）
-  std::vector<std::string> help() const;                           // コマンド表から生成
+  std::vector<std::string> help() const;                           // コマンド表から生成（見出し＋コマンド。バッチ用）
+  // コマンド表の各行だけ（見出しなし）。prefix を各コマンド名の前に付ける（TUI は ":"）。
+  // skipBatchOnly=true で BatchOnly コマンド（TUI では : で打てず単一キー側のもの）を除外する。
+  // TUI の help は「キー操作」セクションと分けて、このコマンド一覧を ":" 付きで並べる。
+  std::vector<std::string> commandList(const std::string& prefix, bool skipBatchOnly = false) const;
 
 private:
   const Translator& tr_;

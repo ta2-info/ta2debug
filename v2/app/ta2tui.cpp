@@ -402,7 +402,22 @@ private:
         symsRebuild(); mode_ = Mode::Syms; break;
       }
       case UiAction::ShowAnnotations: openOverlay(tr_.tr(Msg::of(MsgId::UiTitleAnnotations)), report_.annotations(dbg_.annotations(a.text))); break;
-      case UiAction::ShowHelp: openOverlay(tr_.tr(Msg::of(MsgId::UiTitleHelp)), report_.help()); break;
+      case UiAction::ShowHelp: {
+        // TUI の help は「キー操作（1 文字）」と「コマンド（: で始める）」を分けて表示する。
+        std::vector<std::string> lines;
+        auto add = [&](MsgId m) { lines.push_back(tr_.tr(Msg::of(m))); };
+        add(MsgId::UiHelpKeysTitle);
+        for (MsgId m : { MsgId::UiKeyColon, MsgId::UiKeyStep, MsgId::UiKeyNext, MsgId::UiKeyNextHw,
+                         MsgId::UiKeyCont, MsgId::UiKeyReg, MsgId::UiKeyBp, MsgId::UiKeyLayout,
+                         MsgId::UiKeyThread, MsgId::UiKeyCursor, MsgId::UiKeyEsc, MsgId::UiKeyQuit })
+          lines.push_back("  " + tr_.tr(Msg::of(m)));
+        lines.push_back("");
+        add(MsgId::UiHelpCmdsTitle);
+        auto cmds = report_.commandList(":", /*skipBatchOnly=*/true); // コマンドは : 始まり・TUI 不可の BatchOnly は除外
+        lines.insert(lines.end(), cmds.begin(), cmds.end());
+        openOverlay(tr_.tr(Msg::of(MsgId::UiTitleHelp)), lines);
+        break;
+      }
       case UiAction::ShowDefaultLib: { std::string d = dbg_.defaultLib(); status_ = d.empty() ? tr_.tr(Msg::of(MsgId::UiDefaultLibAutoShort)) : tr_.tr(Msg::of(MsgId::UiDefaultLib).str("name", d)); break; }
       case UiAction::FollowPc: cursor_ = 0; break; // PC へ追従
       case UiAction::OpenProcessPicker:
