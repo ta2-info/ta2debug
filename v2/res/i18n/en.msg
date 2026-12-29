@@ -412,8 +412,9 @@ ui.sc.names_none               = (none)
 ui.layout.changed              = layout {n}
 ui.search.cancelled            = search cancelled
 ui.search.progress             = searching symbols... {done}/{total} (ESC to cancel)
-ui.mouse.on                    = mouse: ON (click to move cursor; drag-select is the terminal's)
+ui.mouse.on                    = mouse: ON (click=cursor / Shift=bp / Option=jump / double-click=bp / drag=select, ⌥ rectangle / wheel=scroll)
 ui.mouse.off                   = mouse: OFF (back to the terminal's selection)
+ui.mouse.jump                  = jump: {where}
 ui.autocmd.on                  = auto-apply commands/<UUID>.ta2cmd on dylib load: ON
 ui.autocmd.off                 = auto-apply commands/<UUID>.ta2cmd on dylib load: OFF
 notice.autocmd.failed          = autocmd: could not apply "{line}" ({reason})

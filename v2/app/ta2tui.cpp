@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -108,11 +109,11 @@ private:
           size_t j = i + 3; int b = 0, mx = 0, my = 0; auto num = [&](int& v){ v = 0; while (j < in.size() && in[j] >= '0' && in[j] <= '9') v = v*10 + (in[j++]-'0'); };
           num(b); if (j < in.size() && in[j]==';') j++; num(mx); if (j < in.size() && in[j]==';') j++; num(my);
           char tail = (j < in.size()) ? in[j] : 'M'; j++;
-          int mcol = mx - 1, mrow = my - 1;
+          int mcol = mx - 1, mrow = my - 1, mmods = b & 0x1c; // bit2=Shift(4) bit3=Option(8) bit4=Ctrl(16)
           if (tail == 'M' && (b & 0x40)) onWheel((b & 1) ? +1 : -1, mrow);        // ホイール（64=上/65=下）
-          else if (tail == 'M' && (b & 0x3) == 0 && !(b & 0x20)) mouseDown(mcol, mrow); // 左押下
+          else if (tail == 'M' && (b & 0x3) == 0 && !(b & 0x20)) mouseDown(mcol, mrow, mmods); // 左押下
           else if (tail == 'M' && (b & 0x20)) mouseDrag(mcol, mrow);              // ドラッグ（移動）
-          else if (tail == 'm') mouseUp(mcol, mrow);                              // 離す
+          else if (tail == 'm') mouseUp(mcol, mrow, mmods);                       // 離す
           i = j; continue;
         }
       }
@@ -124,9 +125,11 @@ private:
   enum { KeyUp = 0x1000, KeyDown, KeyLeft, KeyRight, KeyEsc = 0x1b };
 
   // マウス左押下: 選択開始を記録（離すときにドラッグなら範囲コピー、無ければ行フォーカス）。
-  void mouseDown(int col, int row) { selecting_ = true; selMoved_ = false; selR0_ = selR1_ = row; selC0_ = selC1_ = col; term_.clearSelection(); }
+  // mods は押下時の修飾（bit2=Shift / bit3=Option / bit4=Ctrl）。Option 押下なら以降のドラッグは矩形選択。
+  void mouseDown(int col, int row, int mods) { selecting_ = true; selMoved_ = false; downMods_ = mods;
+    selR0_ = selR1_ = row; selC0_ = selC1_ = col; term_.clearSelection(); }
   void mouseDrag(int col, int row) { if (!selecting_) return; selR1_ = row; selC1_ = col; selMoved_ = true;
-    term_.setSelection(selR0_, selC0_, selR1_, selC1_); } // ドラッグ中は範囲を反転表示
+    term_.setSelection(selR0_, selC0_, selR1_, selC1_, (downMods_ & 8) != 0); } // Option ドラッグ=矩形
   // ホイール: dir=+1 下 / -1 上。ポインタ下の枠（またはモード）を 1 ノッチ 3 行ぶんスクロール。
   void onWheel(int dir, int mrow) {
     int step = 3;
@@ -144,18 +147,45 @@ private:
     else { uint64_t b = dbg_.disasmBack(base, step); if (b) base = b; }
     cursor_ = base;
   }
-  void mouseUp(int col, int row) {
+  void mouseUp(int col, int row, int mods) {
     if (!selecting_) return; selecting_ = false;
-    if (!selMoved_) { // ドラッグしていない＝クリック: 逆アセンブル行ならその命令へ
-      if (mode_ == Mode::Normal && overlay_.empty() && !cmdMode_) { auto it = rowAddr_.find(row); if (it != rowAddr_.end()) cursor_ = it->second; }
-      return;
-    }
+    if (!selMoved_) { onDisasmClick(row, downMods_ | mods); return; } // ドラッグ無し＝クリック（押下＋解放の修飾を合成）
     selR1_ = row; selC1_ = col;
-    term_.setSelection(selR0_, selC0_, selR1_, selC1_); // 確定後も範囲を見せたまま（次の押下で消える）
-    std::string sel = term_.copyRegion(selR0_, selC0_, selR1_, selC1_);
+    term_.setSelection(selR0_, selC0_, selR1_, selC1_, (downMods_ & 8) != 0); // 確定後も範囲を見せたまま（次の押下で消える）
+    std::string sel = term_.copySelection();
     if (!sel.empty()) { if (FILE* pb = popen("/usr/bin/pbcopy", "w")) { fwrite(sel.data(), 1, sel.size(), pb); pclose(pb);
       status_ = tr_.tr(Msg::of(MsgId::UiCopied).num("n", (int64_t)sel.size())); } }
   }
+
+  // 逆アセンブル行クリック（修飾で分岐。v1 onDisasmClick 相当）:
+  //   無修飾 … カーソル移動。同一行 400ms 以内の再クリック＝ダブルクリックでその行にブレイクをトグル。
+  //   Shift  … その行（call 行なら呼び出し先）にブレイクをトグル。
+  //   Option … その行（call 行なら呼び出し先）へジャンプ（カーソルを移動）。
+  void onDisasmClick(int row, int mods) {
+    if (!(mode_ == Mode::Normal && overlay_.empty() && !cmdMode_)) return;
+    if (dbg_.state() != RunState::Stopped) return;
+    auto it = rowAddr_.find(row); if (it == rowAddr_.end()) return; // 命令行でない（見出し/ソース/空白）
+    uint64_t lineAddr = it->second;
+    auto st = rowSymAddr_.find(row);
+    uint64_t symAddr = (st != rowSymAddr_.end()) ? st->second : lineAddr; // call 行なら呼び出し先
+    if (mods & 8) { // Option: ジャンプ（追従解除してそのアドレスへ）
+      cursor_ = symAddr;
+      auto d = rowSymDesc_.find(row); std::string where = (d != rowSymDesc_.end() && !d->second.empty()) ? d->second : fmtHex(symAddr);
+      status_ = tr_.tr(Msg::of(MsgId::UiMouseJump).str("where", where));
+      return;
+    }
+    if (mods & 4) { // Shift: 呼び出し先/行にブレイクをトグル（表示は動かさない。結果はステータスに出る）
+      dbg_.post(cmd::ToggleBreakpointAt{symAddr}); return;
+    }
+    // 無修飾: カーソル移動＋ダブルクリックで行にトグル
+    cursor_ = lineAddr;
+    auto now = std::chrono::steady_clock::now();
+    bool dbl = (row == lastClickRow_) &&
+               std::chrono::duration_cast<std::chrono::milliseconds>(now - lastClickAt_).count() < 400;
+    lastClickAt_ = now; lastClickRow_ = row;
+    if (dbl) { lastClickRow_ = -1; dbg_.post(cmd::ToggleBreakpointAt{lineAddr}); }
+  }
+  static std::string fmtHex(uint64_t a) { char b[24]; snprintf(b, sizeof(b), "0x%llx", (unsigned long long)a); return b; }
 
   void key(int c) {
     if (mode_ == Mode::Picker) { pickerKey(c); return; }
@@ -605,7 +635,7 @@ private:
     // 関数見出し・ソース行も 1 行と数えて枠の高さ h で打ち切る（withSource + maxRows）。
     DisasmOptions o; o.withSource = true; o.maxRows = h;
     DisasmResult dr = dbg_.disassemble(viewTop(), h, o, viewThread_);
-    rowAddr_.clear();
+    rowAddr_.clear(); rowSymAddr_.clear(); rowSymDesc_.clear();
     int y = 0;
     std::string lastSrc; // 直前に出したソース行（重複抑制）
     for (const auto& l : dr.lines) {
@@ -626,6 +656,11 @@ private:
       std::string line = mark + cur + " " + ab + "  " + l.mnemonic + (l.opStr.empty() ? "" : (" " + l.opStr));
       term_.putAt(0, top + y, ui::fitWidth(line, cols));
       rowAddr_[top + y] = l.addr; // この画面行＝この命令（マウスクリック用）
+      // Shift/Option クリックの対象: call/jmp で飛び先が解けていれば呼び出し先、無ければ行自身。
+      if (l.target && l.target->resolved && l.target->addr) {
+        rowSymAddr_[top + y] = l.target->addr;
+        if (!l.target->symbol.empty()) rowSymDesc_[top + y] = l.target->symbol;
+      }
       y++;
     }
     for (; y < h; y++) term_.clearLine(top + y);
@@ -805,8 +840,13 @@ private:
   std::vector<SymbolEntry> symsAll_; std::vector<const SymbolEntry*> symsHits_;
   std::string symsImage_, symsFilter_; bool symsSortAddr_ = true; int symsSel_ = 0, symsTop_ = 0;
   // マウス: 逆アセンブル画面の各行→命令アドレス（クリックでカーソル移動）
-  std::unordered_map<int, uint64_t> rowAddr_;
+  std::unordered_map<int, uint64_t> rowAddr_;      // 画面行→命令アドレス（クリックのカーソル移動用）
+  std::unordered_map<int, uint64_t> rowSymAddr_;   // 画面行→Shift/Option クリックの対象（call 行なら呼び出し先）
+  std::unordered_map<int, std::string> rowSymDesc_; // 画面行→その対象の表示名（ジャンプ案内用。無ければ空）
   bool selecting_ = false, selMoved_ = false; int selR0_ = 0, selC0_ = 0, selR1_ = 0, selC1_ = 0; // ドラッグ選択
+  int downMods_ = 0;                               // 押下時の修飾（bit2=Shift / bit3=Option / bit4=Ctrl）
+  int lastClickRow_ = -1;                          // 直近クリック行（ダブルクリック判定）
+  std::chrono::steady_clock::time_point lastClickAt_{}; // 直近クリック時刻
 };
 
 } // namespace

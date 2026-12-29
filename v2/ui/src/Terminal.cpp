@@ -179,21 +179,27 @@ std::string Terminal::copyRegion(int r0, int c0, int r1, int c1) const {
   return out;
 }
 
-void Terminal::setSelection(int r0, int c0, int r1, int c1) {
-  selActive_ = true; selR0_ = r0; selC0_ = c0; selR1_ = r1; selC1_ = c1;
+void Terminal::setSelection(int r0, int c0, int r1, int c1, bool rect) {
+  selActive_ = true; selRect_ = rect; selR0_ = r0; selC0_ = c0; selR1_ = r1; selC1_ = c1;
 }
-void Terminal::clearSelection() { selActive_ = false; }
+void Terminal::clearSelection() { selActive_ = false; selRect_ = false; }
 
-// 選択セルを反転（\x1b[7m）で重ねる。読み順境界（copyRegion と同一）。全角の継続セル ("") は飛ばす
-// （直前の 2 桁グリフが両列を覆う）。毎フレーム putAt が通常表示で上書きするので、解除後は自然に消える。
+// 選択範囲の行 r の列範囲 [a,b] を返す。矩形は各行とも [min,max] の列範囲、読み順は
+// 先頭行 c0..末尾／中間行は全体／末尾行 0..c1。r0<=r1 で呼ぶこと。
+void Terminal::selRowSpan(int r, int r0, int c0, int r1, int c1, int& a, int& b) const {
+  if (selRect_) { a = std::min(c0, c1); b = std::max(c0, c1); }
+  else { a = (r == r0) ? c0 : 0; b = (r == r1) ? c1 : cols_ - 1; }
+  a = std::max(0, a); b = std::min(cols_ - 1, b);
+}
+
+// 選択セルを反転（\x1b[7m）で重ねる。全角の継続セル ("") は飛ばす（直前の 2 桁グリフが両列を覆う）。
+// 毎フレーム putAt が通常表示で上書きするので、解除後は自然に消える。
 void Terminal::drawSelectionOverlay() {
   if (!selActive_ || cells_.empty()) return;
   int r0 = selR0_, c0 = selC0_, r1 = selR1_, c1 = selC1_;
   if (r0 > r1 || (r0 == r1 && c0 > c1)) { std::swap(r0, r1); std::swap(c0, c1); }
   for (int r = std::max(0, r0); r <= r1 && r < rows_ && r < (int)cells_.size(); r++) {
-    int a = (r == r0) ? c0 : 0;
-    int b = (r == r1) ? c1 : cols_ - 1;
-    a = std::max(0, a); b = std::min(cols_ - 1, b);
+    int a, b; selRowSpan(r, r0, c0, r1, c1, a, b);
     for (int c = a; c <= b && c < (int)cells_[r].size(); c++) {
       const std::string& g = cells_[r][c];
       if (g.empty()) continue; // 全角の継続セル
@@ -201,6 +207,21 @@ void Terminal::drawSelectionOverlay() {
       buf_ += pos; buf_ += "\x1b[7m"; buf_ += g; buf_ += "\x1b[0m";
     }
   }
+}
+
+std::string Terminal::copySelection() const {
+  if (!selActive_ || cells_.empty()) return "";
+  int r0 = selR0_, c0 = selC0_, r1 = selR1_, c1 = selC1_;
+  if (r0 > r1 || (r0 == r1 && c0 > c1)) { std::swap(r0, r1); std::swap(c0, c1); }
+  std::string out;
+  for (int r = std::max(0, r0); r <= r1 && r < (int)cells_.size(); r++) {
+    int a, b; selRowSpan(r, r0, c0, r1, c1, a, b);
+    std::string line;
+    for (int c = a; c <= b && c < (int)cells_[r].size(); c++) line += cells_[r][c];
+    while (!line.empty() && line.back() == ' ') line.pop_back(); // 末尾空白を除く
+    out += line; if (r < r1) out += "\n";
+  }
+  return out;
 }
 
 void Terminal::flush() {
