@@ -149,6 +149,7 @@ private:
       // TUI では継続・ステップは単一キー（c/s/n はコマンド表で BatchOnly）。エンジンへ直接 post する。
       case 's': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dbg_.post(cmd::StepInto{}); } break;
       case 'n': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dbg_.post(cmd::StepOver{}); } break;
+      case 'N': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; cmd::StepOver s; s.hw = true; dbg_.post(s); } break; // Shift+N: HW ブレイクで step-over（nh）
       case 'c': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; status_.clear(); dbg_.post(cmd::Continue{}); } break;
       case 'r': runLine("reg"); break;
       case 'l': layout_ = (layout_ + 1) % 4; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break;

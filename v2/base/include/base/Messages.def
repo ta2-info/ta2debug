@@ -282,6 +282,7 @@ TA2_MSG(HelpAuto,                 "help.cmd.auto",                 "次の call 
 TA2_MSG(HelpContinue,             "help.cmd.continue",             "継続")
 TA2_MSG(HelpStep,                 "help.cmd.step",                 "ステップイン")
 TA2_MSG(HelpNext,                 "help.cmd.next",                 "ステップオーバ")
+TA2_MSG(HelpNh,                   "help.cmd.nh",                   "ステップオーバ（call は戻り先を HW ブレイクで飛ばす）")
 TA2_MSG(HelpWait,                 "help.cmd.wait",                 "停止まで待つ")
 TA2_MSG(HelpB,                    "help.cmd.b",                    "ソフトブレイク（INT3/BRK）")
 TA2_MSG(HelpBh,                   "help.cmd.bh",                   "ハードウェア実行ブレイク（デバッグレジスタ）")

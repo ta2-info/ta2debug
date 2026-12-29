@@ -116,16 +116,17 @@ void Debugger::exec(RequestId id, cmd::Detach&) {
 void Debugger::resume(RequestId id, StopProcessor::Resume how) {
   if (!stoppedLocked()) { finishErr(id, Msg::of(MsgId::ErrNotStopped)); return; }
   stops_.noteResume(how);
-  if (how == StopProcessor::Resume::StepInto)      session_.stepper().stepInto();
-  else if (how == StopProcessor::Resume::StepOver) session_.stepper().stepOver();
-  else                                             session_.stepper().cont();
+  if (how == StopProcessor::Resume::StepInto)        session_.stepper().stepInto();
+  else if (how == StopProcessor::Resume::StepOver)   session_.stepper().stepOver();
+  else if (how == StopProcessor::Resume::StepOverHw) session_.stepper().stepOverHw();
+  else                                               session_.stepper().cont();
   setState(RunState::Running);
   finishOk(id);
 }
 
 void Debugger::exec(RequestId id, cmd::Continue&) { resume(id, StopProcessor::Resume::Continue); }
 void Debugger::exec(RequestId id, cmd::StepInto&) { resume(id, StopProcessor::Resume::StepInto); }
-void Debugger::exec(RequestId id, cmd::StepOver&) { resume(id, StopProcessor::Resume::StepOver); }
+void Debugger::exec(RequestId id, cmd::StepOver& c) { resume(id, c.hw ? StopProcessor::Resume::StepOverHw : StopProcessor::Resume::StepOver); }
 
 void Debugger::exec(RequestId id, cmd::Auto& c) {
   if (!stoppedLocked()) { finishErr(id, Msg::of(MsgId::ErrAutoNeedsStop)); return; }

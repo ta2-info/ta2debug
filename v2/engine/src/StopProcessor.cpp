@@ -121,7 +121,8 @@ StopInfo StopProcessor::buildStopInfo(const AutoRunner::Verdict& av) {
   else if (av.wasAuto)                info.kind = StopKind::Auto;
   else if (entryPending_)             info.kind = StopKind::Entry;
   else if (cur.manual)                info.kind = StopKind::Interrupt;
-  else if (lastResume_ == Resume::StepInto || lastResume_ == Resume::StepOver) info.kind = StopKind::Step;
+  else if (lastResume_ == Resume::StepInto || lastResume_ == Resume::StepOver ||
+           lastResume_ == Resume::StepOverHw) info.kind = StopKind::Step;
   else                                info.kind = StopKind::Unknown;
   entryPending_ = false;
   return info;

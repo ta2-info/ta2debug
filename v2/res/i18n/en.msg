@@ -259,6 +259,7 @@ help.cmd.auto                  = auto-continue to just before the next call / sy
 help.cmd.continue              = continue
 help.cmd.step                  = step into
 help.cmd.next                  = step over
+help.cmd.nh                    = step over (skips a call via a HW breakpoint at the return)
 help.cmd.wait                  = wait until stopped
 help.cmd.b                     = soft breakpoint (INT3/BRK)
 help.cmd.bh                    = hardware execute breakpoint (debug registers)

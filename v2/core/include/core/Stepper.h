@@ -73,6 +73,7 @@ public:
   void cont();
   void stepInto();
   void stepOver();
+  void stepOverHw();  // call は戻り先に HW 一時ブレイク（デバッグレジスタ）を置いて飛ばす（nh）
 
   // 停止中にレジスタへ書き込む（スレッド状態を更新して対象へ反映）。停止中のみ・成功で true。
   bool setRegister(const std::string& name, uint64_t value);
@@ -124,7 +125,7 @@ public:
 
 private:
   // resume 決定をセットして例外スレッドを起こす
-  enum class Resume { None, Cont, Step, StepOver, Detach, Call };
+  enum class Resume { None, Cont, Step, StepOver, StepOverHw, Detach, Call };
   void decide(Resume r);
   void resumeManual(Resume r); // 手動停止からの再開（呼んだスレッドで applyResume）
   void applyResume(Resume r, thread_act_t thread);

@@ -22,7 +22,7 @@ struct Restart  {};                                  // 同じ引数で起動し
 struct Detach   {};
 struct Continue {};
 struct StepInto {};
-struct StepOver {};
+struct StepOver { bool hw = false; };                // hw=true: nh（戻り先を HW ブレイクで張る）
 struct Auto     { unsigned mask = 7; };              // 1=call 2=syscall 4=ret
 
 struct AddBreakpoint      { AddrSpec at; BpKind kind = BpKind::Soft; WatchParams watch; bool oneshot = false; }; // oneshot=true: tb/tbh（一度きり）

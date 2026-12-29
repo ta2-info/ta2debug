@@ -218,6 +218,7 @@ void Stepper::resumeManual(Resume r) {
 void Stepper::cont()     { if (manualStop_) resumeManual(Resume::Cont);     else decide(Resume::Cont); }
 void Stepper::stepInto() { if (manualStop_) resumeManual(Resume::Step);     else decide(Resume::Step); }
 void Stepper::stepOver() { if (manualStop_) resumeManual(Resume::StepOver); else decide(Resume::StepOver); }
+void Stepper::stepOverHw() { if (manualStop_) resumeManual(Resume::StepOverHw); else decide(Resume::StepOverHw); }
 void Stepper::resumeForCall() { if (manualStop_) resumeManual(Resume::Call); else decide(Resume::Call); }
 
 void Stepper::setStopState(const void* buf) {
@@ -287,6 +288,7 @@ kern_return_t Stepper::onException(thread_act_t thread, exception_type_t exc,
     for (auto& kv : stepOverCount_) bps_.addSoft(kv.first);
     stepOverCount_.clear();
     stepping_.clear();
+    bps_.clearTempHw(); // nh の一時 HW ブレイクも破棄（この後クラッシュ終了するので再同期は不要）
     if (!hwRearmIds_.empty()) {
       for (int id : hwRearmIds_) bps_.hwTransientEnable(id);
       hwRearmIds_.clear();
@@ -369,6 +371,11 @@ kern_return_t Stepper::onException(thread_act_t thread, exception_type_t exc,
       stopPc_ = pc;        // HW 実行ブレイク命中
       bps_.onHit(pc);
       clearHwHitOn(thread); // DR6 の発火ビットを消す（次のウォッチ判定が古いビットに惑わされないよう）
+    } else if (bps_.hasTempHw(pc)) {
+      stopPc_ = pc;        // step-over(nh) の戻り先 HW 一時ブレイク着地（ユーザには数えない）。外して停止。
+      clearHwHitOn(thread);
+      bps_.removeTempHw(pc);
+      writeHwToThreads();
     } else if (const Breakpoint* w = detectWatchHit(thread)) {
       stopPc_ = pc;        // ウォッチポイント命中（PC はアクセス命令、または直後）
       bps_.onHit(w->addr);
@@ -481,8 +488,10 @@ void Stepper::applyResume(Resume d, thread_act_t thread) {
       break;
     }
 
-    case Resume::StepOver: {
-      // 現在命令を 1 つ逆アセンブルして call なら戻り先に一時 bp を置いて継続
+    case Resume::StepOver:
+    case Resume::StepOverHw: {
+      // 現在命令を 1 つ逆アセンブルして call なら戻り先に一時 bp を置いて継続。
+      // StepOverHw(nh) は戻り先を HW 実行ブレイク（デバッグレジスタ）で張る（メモリを書き換えない）。
       uint8_t code[16] = {};
       size_t got = 0;
       target_.readMemory(stopPc_, code, sizeof(code), &got);
@@ -490,10 +499,17 @@ void Stepper::applyResume(Resume d, thread_act_t thread) {
       Disassembler dis(a);
       auto insns = dis.disasm(code, got, stopPc_, 1);
       if (!insns.empty() && insns[0].kind == InsnKind::Call) {
-        tempAddr_ = stopPc_ + insns[0].size;
-        tempValid_ = true;
-        bps_.addSoft(tempAddr_);
-        stepOverBreakThenRun(false); // 継続（戻り先 bp で止まる）
+        uint64_t ret = stopPc_ + insns[0].size;
+        bool useHw = (d == Resume::StepOverHw) && bps_.addTempHw(ret); // 空き DR が無ければ soft へ
+        if (useHw) {
+          writeHwToThreads();          // 一時 HW ブレイクを全スレッドのデバッグレジスタへ反映（タスク凍結中）
+          stepOverBreakThenRun(false); // 継続（戻り先 HW ブレイクで止まる）
+        } else {
+          tempAddr_ = ret;
+          tempValid_ = true;
+          bps_.addSoft(tempAddr_);
+          stepOverBreakThenRun(false); // 継続（戻り先 soft bp で止まる）
+        }
       } else {
         StepCtx sc; uncoverBreakAtPc(sc); sc.stopAfter = true;
         stepping_[thread] = sc;
@@ -508,6 +524,7 @@ void Stepper::applyResume(Resume d, thread_act_t thread) {
       writeHwToThreads(); // デバッグレジスタも全消去
       setStep(thread, false);
       stepping_.clear(); stepOverCount_.clear(); tempValid_ = false; hwRearmIds_.clear(); watchStepId_ = -1;
+      bps_.clearTempHw();
       target_.resume();
       { std::lock_guard<std::mutex> lk(m_); detachAck_ = true; }
       ackCv_.notify_one();

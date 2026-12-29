@@ -25,7 +25,7 @@ public:
     : s_(session), bps_(bps), auto_(autoRunner), opts_(opts) {}
 
   // ---- Debugger が状況を知らせる（StopKind の分類と一度きりの復元に使う） ----
-  enum class Resume { None, Continue, StepInto, StepOver };
+  enum class Resume { None, Continue, StepInto, StepOver, StepOverHw };
   // launch 成功時。restoreSaved=true なら次の確定停止で保存ブレイクを一度だけ復元する。
   void noteLaunch(bool restoreSaved) { entryPending_ = true; restorePending_ = restoreSaved; lastResume_ = Resume::None; }
   void noteAttach() { entryPending_ = false; restorePending_ = false; lastResume_ = Resume::None; }

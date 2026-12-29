@@ -144,6 +144,11 @@ ParseResult hNext(Ctx c) {
   if (c.dbg.state() != RunState::Stopped) return errorResult(MsgId::ErrNotStopped);
   return posted(c, cmd::StepOver{}, afterResume(c));
 }
+ParseResult hNextHw(Ctx c) {
+  if (c.dbg.state() != RunState::Stopped) return errorResult(MsgId::ErrNotStopped);
+  cmd::StepOver s; s.hw = true;
+  return posted(c, s, afterResume(c));
+}
 ParseResult hWait(Ctx c) {
   if (c.dbg.state() != RunState::Running) return errorResult(MsgId::ErrNotRunning);
   return ui(UiAction::WaitForStop);
@@ -543,6 +548,7 @@ std::vector<CommandSpec> buildTable() {
     {"c",       {"continue"},                   {}, G::Run, "",                         N, MsgId::HelpContinue, S | B | R, hContinue},
     {"s",       {"si", "step", "stepi"},        {}, G::Run, "",                         N, MsgId::HelpStep,     S | B | R, hStep},
     {"n",       {"next"},                       {}, G::Run, "",                         N, MsgId::HelpNext,     S | B | R, hNext},
+    {"nh",      {},                             {}, G::Run, "",                         N, MsgId::HelpNh,       S | B | R, hNextHw},
     {"wait",    {},                             {}, G::Run, "",                         N, MsgId::HelpWait,     U | B, hWait},
     // --- ブレイク ---
     {"b",       {},          {"b"},                 G::Breakpoint, "<expr>",            N, MsgId::HelpB,  A | T, hBreak},
