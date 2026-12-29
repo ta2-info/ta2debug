@@ -48,6 +48,14 @@ public:
   // いま選択中の範囲のテキスト（読み順/矩形に従う。末尾空白は各行で除く）。cells_ から取り出す。
   std::string copySelection() const;
 
+  // ホバー下線: (row, c0..c1) のセルを以後の flush で下線表示する。clearHover で消す。
+  void setHover(int row, int c0, int c1);
+  void clearHover();
+  bool hasHover() const { return hoverActive_; }
+  // 描画済みセルから (row,col) 直下の識別子語（[A-Za-z0-9_$.@]）を取り出し、列範囲 c0..c1 も返す。
+  // 識別子でなければ空文字を返す（c0>c1）。行構造に依らずどの枠でも使える。
+  std::string wordAt(int row, int col, int& c0, int& c1) const;
+
 private:
   bool entered_ = false;
   bool mouseOn_ = false;
@@ -57,7 +65,10 @@ private:
   bool selActive_ = false;                       // 選択ハイライト中か
   bool selRect_ = false;                         // true=矩形選択（各行で列 [c0,c1]）／false=読み順
   int selR0_ = 0, selC0_ = 0, selR1_ = 0, selC1_ = 0; // 選択範囲（画面座標 0 始まり）
+  bool hoverActive_ = false;                     // ホバー下線中か
+  int hoverRow_ = 0, hoverC0_ = 0, hoverC1_ = 0; // 下線する語の位置（1 行・列範囲）
   void drawSelectionOverlay();                   // flush 直前に選択セルを反転でバッファへ重ねる
+  void drawHoverOverlay();                       // flush 直前にホバー語へ下線を重ねる
   void selRowSpan(int r, int r0, int c0, int r1, int c1, int& a, int& b) const; // 行 r の選択列範囲
   void ensureCells();
   // 元 termios をバイト列で控える（.cpp で struct termios に復元）。macOS の termios は 72 バイト。

@@ -116,13 +116,14 @@ void Terminal::enter() {
 
 void Terminal::setMouse(bool on) {
   mouseOn_ = on;
-  buf_ += on ? "\x1b[?1000;1002;1006h" : "\x1b[?1000;1002;1006l";
+  // 1000=押下/解放 1002=ボタン押下中の移動（ドラッグ） 1003=全移動（ホバー追従） 1006=SGR 拡張座標。
+  buf_ += on ? "\x1b[?1000;1002;1003;1006h" : "\x1b[?1000;1002;1003;1006l";
   flush();
 }
 
 void Terminal::leave() {
   if (!entered_) return;
-  if (mouseOn_) { buf_ += "\x1b[?1000;1002;1006l"; mouseOn_ = false; } // マウス報告を戻す
+  if (mouseOn_) { buf_ += "\x1b[?1000;1002;1003;1006l"; mouseOn_ = false; } // マウス報告を戻す
   buf_ += "\x1b[?25h\x1b[?1049l"; // カーソル表示・通常画面へ
   flush();
   if (savedValid_) { struct termios t; memcpy(&t, saved_, sizeof(t)); tcsetattr(STDIN_FILENO, TCSANOW, &t); }
@@ -224,8 +225,49 @@ std::string Terminal::copySelection() const {
   return out;
 }
 
+void Terminal::setHover(int row, int c0, int c1) {
+  hoverActive_ = true; hoverRow_ = row; hoverC0_ = c0; hoverC1_ = c1;
+}
+void Terminal::clearHover() { hoverActive_ = false; }
+
+// ホバー語へ下線（\x1b[4m）を重ねる。選択の反転と同様、毎フレーム putAt の通常表示で上書きされる。
+void Terminal::drawHoverOverlay() {
+  if (!hoverActive_ || cells_.empty()) return;
+  int r = hoverRow_; if (r < 0 || r >= rows_ || r >= (int)cells_.size()) return;
+  int a = std::max(0, hoverC0_), b = std::min(cols_ - 1, hoverC1_);
+  for (int c = a; c <= b && c < (int)cells_[r].size(); c++) {
+    const std::string& g = cells_[r][c];
+    if (g.empty()) continue; // 全角の継続セル
+    char pos[32]; snprintf(pos, sizeof(pos), "\x1b[%d;%dH", r + 1, c + 1);
+    buf_ += pos; buf_ += "\x1b[4m"; buf_ += g; buf_ += "\x1b[0m";
+  }
+}
+
+// (row,col) 直下の識別子語を取り出す。識別子文字は [A-Za-z0-9_$.@]（シンボル/修飾名向け）。
+std::string Terminal::wordAt(int row, int col, int& c0, int& c1) const {
+  c0 = 1; c1 = 0; // 既定は空（c0>c1）
+  if (row < 0 || row >= (int)cells_.size()) return "";
+  const auto& line = cells_[row];
+  if (col < 0 || col >= (int)line.size()) return "";
+  auto isIdent = [](const std::string& g) {
+    if (g.size() != 1) return false; // ASCII 1 バイトのみ（全角は語に含めない）
+    char ch = g[0];
+    return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+           (ch >= '0' && ch <= '9') || ch == '_' || ch == '$' || ch == '.' || ch == '@';
+  };
+  if (!isIdent(line[col])) return "";
+  int a = col, b = col;
+  while (a > 0 && isIdent(line[a - 1])) a--;
+  while (b + 1 < (int)line.size() && isIdent(line[b + 1])) b++;
+  std::string w;
+  for (int c = a; c <= b; c++) w += line[c];
+  c0 = a; c1 = b;
+  return w;
+}
+
 void Terminal::flush() {
   if (selActive_) drawSelectionOverlay(); // 選択中はこのフレームの最後に反転を重ねる
+  if (hoverActive_) drawHoverOverlay();   // ホバー語へ下線を重ねる
   if (!buf_.empty()) { ssize_t n = write(STDOUT_FILENO, buf_.data(), buf_.size()); (void)n; buf_.clear(); }
 }
 

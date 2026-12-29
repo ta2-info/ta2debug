@@ -111,8 +111,9 @@ private:
           char tail = (j < in.size()) ? in[j] : 'M'; j++;
           int mcol = mx - 1, mrow = my - 1, mmods = b & 0x1c; // bit2=Shift(4) bit3=Option(8) bit4=Ctrl(16)
           if (tail == 'M' && (b & 0x40)) onWheel((b & 1) ? +1 : -1, mrow);        // ホイール（64=上/65=下）
-          else if (tail == 'M' && (b & 0x3) == 0 && !(b & 0x20)) mouseDown(mcol, mrow, mmods); // 左押下
-          else if (tail == 'M' && (b & 0x20)) mouseDrag(mcol, mrow);              // ドラッグ（移動）
+          else if (tail == 'M' && (b & 0x20) && (b & 0x3) == 3) onHover(mcol, mrow); // ホバー（ボタンなし移動）
+          else if (tail == 'M' && (b & 0x20)) mouseDrag(mcol, mrow);              // ドラッグ（ボタン保持移動）
+          else if (tail == 'M' && (b & 0x3) == 0) mouseDown(mcol, mrow, mmods);   // 左押下
           else if (tail == 'm') mouseUp(mcol, mrow, mmods);                       // 離す
           i = j; continue;
         }
@@ -130,6 +131,33 @@ private:
     selR0_ = selR1_ = row; selC0_ = selC1_ = col; term_.clearSelection(); }
   void mouseDrag(int col, int row) { if (!selecting_) return; selR1_ = row; selC1_ = col; selMoved_ = true;
     term_.setSelection(selR0_, selC0_, selR1_, selC1_, (downMods_ & 8) != 0); } // Option ドラッグ=矩形
+  // ホバー: ポインタ直下の識別子語に下線を引き、ステータスへシンボル情報を出す。
+  // 重い name→addr 全走査は呼ばない（軽い describe(addr) 逆引きと、逆アセ行の解決済み分岐先のみ使用）。
+  void onHover(int col, int row) {
+    if (dbg_.state() != RunState::Stopped || mode_ != Mode::Normal || !overlay_.empty() || cmdMode_) {
+      if (term_.hasHover()) { term_.clearHover(); hoverStatus_.clear(); hoverRow_ = -1; }
+      return;
+    }
+    int c0, c1; std::string w = term_.wordAt(row, col, c0, c1);
+    if (w.empty()) { if (term_.hasHover()) { term_.clearHover(); hoverStatus_.clear(); hoverRow_ = -1; } return; }
+    if (term_.hasHover() && row == hoverRow_ && c0 == hoverC0_ && c1 == hoverC1_) return; // 同じ語＝再計算しない
+    hoverRow_ = row; hoverC0_ = c0; hoverC1_ = c1;
+    term_.setHover(row, c0, c1);
+    hoverStatus_ = w;
+    auto sym = rowSymAddr_.find(row); // この逆アセ行に解決済みの分岐先（call/jmp の飛び先）があれば優先
+    if (sym != rowSymAddr_.end()) {
+      char hx[20]; snprintf(hx, sizeof(hx), "0x%llx", (unsigned long long)sym->second);
+      std::string d = formatDescribe(dbg_.describe(sym->second));
+      hoverStatus_ = w + "  →  " + std::string(hx) + (d.empty() ? "" : ("  " + d));
+    } else {
+      auto la = rowAddr_.find(row); // それ以外の逆アセ行は、その命令の所在（関数+オフセット）を併記
+      if (la != rowAddr_.end()) {
+        std::string d = formatDescribe(dbg_.describe(la->second));
+        if (!d.empty()) hoverStatus_ = w + "  @ " + d;
+      }
+    }
+  }
+
   // ホイール: dir=+1 下 / -1 上。ポインタ下の枠（またはモード）を 1 ノッチ 3 行ぶんスクロール。
   void onWheel(int dir, int mrow) {
     int step = 3;
@@ -194,6 +222,7 @@ private:
   static std::string fmtHex(uint64_t a) { char b[24]; snprintf(b, sizeof(b), "0x%llx", (unsigned long long)a); return b; }
 
   void key(int c) {
+    if (term_.hasHover()) { term_.clearHover(); hoverStatus_.clear(); hoverRow_ = -1; } // キー操作でホバー下線は消す
     if (mode_ == Mode::Picker) { pickerKey(c); return; }
     if (mode_ == Mode::BpEdit) { bpEditKey(c); return; }
     if (mode_ == Mode::Syms) { symsKey(c); return; }
@@ -383,7 +412,7 @@ private:
     std::vector<Msg> notices; bool stopped = false;
     { std::lock_guard<std::mutex> lk(sink_.mu); fin.swap(sink_.finished); notices.swap(sink_.notices);
       stopped = sink_.justStopped; sink_.justStopped = false; }
-    if (stopped) { cursor_ = 0; status_.clear(); viewThread_ = 0; threadSel_ = 0; btTop_ = 0; focus_ = Focus::Disasm; term_.clearSelection(); refreshAnchor(); } // 新しい停止は停止スレッドへ・PC 追従・backtrace 先頭・選択解除・anchor 再評価
+    if (stopped) { cursor_ = 0; status_.clear(); viewThread_ = 0; threadSel_ = 0; btTop_ = 0; focus_ = Focus::Disasm; term_.clearSelection(); term_.clearHover(); hoverStatus_.clear(); hoverRow_ = -1; refreshAnchor(); } // 新しい停止は停止スレッドへ・PC 追従・backtrace 先頭・選択/ホバー解除・anchor 再評価
     for (auto& m : notices) { std::string s = tr_.tr(m); if (!s.empty()) status_ = s; }
     for (auto& [req, res] : fin) {
       // 結果メッセージを状態行へ（＋アドレス記述）
@@ -805,7 +834,8 @@ private:
       std::string at = (cur < (int)cmdline_.size()) ? cmdline_.substr(cur, 1) : " ";
       std::string after = (cur < (int)cmdline_.size()) ? cmdline_.substr(cur + 1) : "";
       line = ":" + before + "\x1b[7m" + at + "\x1b[0m" + after;
-    } else line = status_;
+    } else if (!hoverStatus_.empty()) line = hoverStatus_; // ホバー中はシンボル情報を優先（status_ は温存）
+    else line = status_;
     term_.putAt(0, rows - 1, ui::fitWidth(line, cols));
   }
 
@@ -864,6 +894,8 @@ private:
   std::unordered_map<int, std::string> rowSymDesc_; // 画面行→その対象の表示名（ジャンプ案内用。無ければ空）
   bool selecting_ = false, selMoved_ = false; int selR0_ = 0, selC0_ = 0, selR1_ = 0, selC1_ = 0; // ドラッグ選択
   int downMods_ = 0;                               // 押下時の修飾（bit2=Shift / bit3=Option / bit4=Ctrl）
+  int hoverRow_ = -1, hoverC0_ = 0, hoverC1_ = -1; // 現在ホバー下線中の語の位置（再計算抑制の比較用）
+  std::string hoverStatus_;                        // ホバー語のシンボル情報（ステータス行に出す。空なら通常 status_）
   int lastClickRow_ = -1;                          // 直近クリック行（ダブルクリック判定）
   std::chrono::steady_clock::time_point lastClickAt_{}; // 直近クリック時刻
 };
