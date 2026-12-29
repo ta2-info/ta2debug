@@ -413,7 +413,7 @@ ui.sc.names_none               = (none)
 ui.layout.changed              = layout {n}
 ui.search.cancelled            = search cancelled
 ui.search.progress             = searching symbols... {done}/{total} (ESC to cancel)
-ui.mouse.on                    = mouse: ON (click=cursor / Shift=bp / Option=jump / double-click=bp / drag=select, ⌥ rectangle / wheel=scroll)
+ui.mouse.on                    = mouse: ON (click=copy word / Shift=bp / Option=jump / double-click=bp / drag=select, ⌥ rectangle / wheel=scroll / hover=underline)
 ui.mouse.off                   = mouse: OFF (back to the terminal's selection)
 ui.mouse.jump                  = jump: {where}
 ui.autocmd.on                  = auto-apply commands/<UUID>.ta2cmd on dylib load: ON

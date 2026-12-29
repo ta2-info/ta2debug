@@ -457,7 +457,7 @@ TA2_MSG(UiScNamesNone,            "ui.sc.names_none",              "(該当な�
 TA2_MSG(UiLayoutChanged,          "ui.layout.changed",             "レイアウト {n}")
 TA2_MSG(UiSearchCancelled,        "ui.search.cancelled",           "探索を中止しました")
 TA2_MSG(UiSearchProgress,         "ui.search.progress",            "シンボル探索中… {done}/{total}（ESC で中止）")
-TA2_MSG(UiMouseOn,                "ui.mouse.on",                   "マウス: ON（クリック=カーソル / Shift=bp / Option=ジャンプ / ダブルクリック=bp / ドラッグ=選択・⌥で矩形 / ホイール=スクロール）")
+TA2_MSG(UiMouseOn,                "ui.mouse.on",                   "マウス: ON（クリック=語コピー / Shift=bp / Option=ジャンプ / ダブルクリック=bp / ドラッグ=選択・⌥で矩形 / ホイール=スクロール / ホバー=下線）")
 TA2_MSG(UiMouseOff,               "ui.mouse.off",                  "マウス: OFF（端末側の選択に戻す）")
 TA2_MSG(UiMouseJump,              "ui.mouse.jump",                 "ジャンプ: {where}")
 TA2_MSG(UiAutocmdOn,              "ui.autocmd.on",                 "dylib ロード時の commands/<UUID>.ta2cmd 自動適用: ON")

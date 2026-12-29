@@ -182,7 +182,7 @@ private:
         int idx = col - 1; if (idx < 0) idx = 0; if (idx > (int)cmdline_.size()) idx = (int)cmdline_.size();
         cmdCursor_ = idx; return;
       }
-      onDisasmClick(row, downMods_ | mods); return;
+      onDisasmClick(row, col, downMods_ | mods); return;
     }
     selR1_ = row; selC1_ = col;
     term_.setSelection(selR0_, selC0_, selR1_, selC1_, (downMods_ & 8) != 0); // 確定後も範囲を見せたまま（次の押下で消える）
@@ -191,33 +191,46 @@ private:
       status_ = tr_.tr(Msg::of(MsgId::UiCopied).num("n", (int64_t)sel.size())); } }
   }
 
-  // 逆アセンブル行クリック（修飾で分岐。v1 onDisasmClick 相当）:
-  //   無修飾 … カーソル移動。同一行 400ms 以内の再クリック＝ダブルクリックでその行にブレイクをトグル。
-  //   Shift  … その行（call 行なら呼び出し先）にブレイクをトグル。
-  //   Option … その行（call 行なら呼び出し先）へジャンプ（カーソルを移動）。
-  void onDisasmClick(int row, int mods) {
+  // クリック（修飾で分岐）:
+  //   無修飾 … カーソル下（下線中）の語をクリップボードへコピー。同一行 400ms 以内の再クリック＝
+  //            ダブルクリックは、逆アセ行ならその行にブレイクをトグル。
+  //   Shift  … 逆アセ行（call 行なら呼び出し先）にブレイクをトグル。
+  //   Option … 逆アセ行（call 行なら呼び出し先）へジャンプ（カーソルを移動）。
+  void onDisasmClick(int row, int col, int mods) {
     if (!(mode_ == Mode::Normal && overlay_.empty() && !cmdMode_)) return;
     if (dbg_.state() != RunState::Stopped) return;
-    auto it = rowAddr_.find(row); if (it == rowAddr_.end()) return; // 命令行でない（見出し/ソース/空白）
-    uint64_t lineAddr = it->second;
-    auto st = rowSymAddr_.find(row);
-    uint64_t symAddr = (st != rowSymAddr_.end()) ? st->second : lineAddr; // call 行なら呼び出し先
-    if (mods & 8) { // Option: ジャンプ（追従解除してそのアドレスへ）
-      cursor_ = symAddr;
-      auto d = rowSymDesc_.find(row); std::string where = (d != rowSymDesc_.end() && !d->second.empty()) ? d->second : fmtHex(symAddr);
-      status_ = tr_.tr(Msg::of(MsgId::UiMouseJump).str("where", where));
+    if (mods & (4 | 8)) { // Shift / Option は逆アセ行アドレスが対象（命令行以外は無視）
+      auto it = rowAddr_.find(row); if (it == rowAddr_.end()) return;
+      uint64_t lineAddr = it->second;
+      auto st = rowSymAddr_.find(row);
+      uint64_t symAddr = (st != rowSymAddr_.end()) ? st->second : lineAddr; // call 行なら呼び出し先
+      if (mods & 8) { // Option: ジャンプ（追従解除してそのアドレスへ）
+        cursor_ = symAddr;
+        auto d = rowSymDesc_.find(row); std::string where = (d != rowSymDesc_.end() && !d->second.empty()) ? d->second : fmtHex(symAddr);
+        status_ = tr_.tr(Msg::of(MsgId::UiMouseJump).str("where", where));
+      } else {       // Shift: 呼び出し先/行にブレイクをトグル（表示は動かさない）
+        dbg_.post(cmd::ToggleBreakpointAt{symAddr});
+      }
       return;
     }
-    if (mods & 4) { // Shift: 呼び出し先/行にブレイクをトグル（表示は動かさない。結果はステータスに出る）
-      dbg_.post(cmd::ToggleBreakpointAt{symAddr}); return;
-    }
-    // 無修飾: カーソル移動＋ダブルクリックで行にトグル
-    cursor_ = lineAddr;
+    // 無修飾: ダブルクリックは逆アセ行にブレイクをトグル。シングルはカーソル下の語をコピー。
     auto now = std::chrono::steady_clock::now();
     bool dbl = (row == lastClickRow_) &&
                std::chrono::duration_cast<std::chrono::milliseconds>(now - lastClickAt_).count() < 400;
     lastClickAt_ = now; lastClickRow_ = row;
-    if (dbl) { lastClickRow_ = -1; dbg_.post(cmd::ToggleBreakpointAt{lineAddr}); }
+    if (dbl) {
+      lastClickRow_ = -1;
+      auto it = rowAddr_.find(row); if (it != rowAddr_.end()) dbg_.post(cmd::ToggleBreakpointAt{it->second});
+      return;
+    }
+    // シングルクリック: カーソル直下（＝下線中）の語をクリップボードへ。どの枠でも可。
+    int c0, c1; std::string w = term_.wordAt(row, col, c0, c1);
+    if (!w.empty()) {
+      term_.setHover(row, c0, c1); hoverRow_ = row; hoverC0_ = c0; hoverC1_ = c1; // コピー対象を下線で示す
+      hoverStatus_.clear(); // ステータスは「コピーしました」を見せる（hoverStatus_ は描画優先なので消す）
+      if (FILE* pb = popen("/usr/bin/pbcopy", "w")) { fwrite(w.data(), 1, w.size(), pb); pclose(pb);
+        status_ = tr_.tr(Msg::of(MsgId::UiCopied).num("n", (int64_t)w.size())); }
+    }
   }
   static std::string fmtHex(uint64_t a) { char b[24]; snprintf(b, sizeof(b), "0x%llx", (unsigned long long)a); return b; }
 
