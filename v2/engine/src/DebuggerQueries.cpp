@@ -118,6 +118,13 @@ bool Debugger::readRegister(const std::string& name, uint64_t& out, ThreadId t) 
   return session_.arch().readRegisterByName(st, name, out);
 }
 
+bool Debugger::evalExpr(const std::string& expr, uint64_t& out) {
+  QueryLock lk(stateMu_, teardown_);
+  if (!lk) return false;
+  Msg err;
+  return evalSync(AddrSpec(expr), out, err);
+}
+
 VectorRegisters Debugger::vectorRegisters(ThreadId t) {
   VectorRegisters out;
   QueryLock lk(stateMu_, teardown_);

@@ -97,6 +97,8 @@ public:
   std::vector<ThreadInfo> threads();     // tid 昇順
   RegistersSnapshot registers(ThreadId t = 0);
   bool readRegister(const std::string& name, uint64_t& out, ThreadId t = 0);
+  // 式を同期評価する（:anchor の値取得など表示側の軽い評価用）。停止中のみ意味を持つ。成功で true。
+  bool evalExpr(const std::string& expr, uint64_t& out);
   VectorRegisters vectorRegisters(ThreadId t = 0);
   DebugRegisters debugRegisters(ThreadId t = 0);
   // addr=0 なら表示スレッドの PC から。ブレイク命令は元命令で見せる。

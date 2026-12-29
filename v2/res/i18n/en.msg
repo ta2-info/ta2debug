@@ -311,6 +311,11 @@ help.cmd.scstop                = stop the target when that syscall/trap fires (l
 help.cmd.intel                 = switch disassembly to Intel syntax (x86)
 help.cmd.atandt                = switch disassembly to AT&T syntax (default) (x86)
 help.cmd.baseoff               = show disassembly addresses relative to the image base
+help.cmd.anchor                = show addresses as expr±offset (re-evaluated at each stop; clear with anchor -)
+ui.anchor.set                  = anchor set: {expr} (addresses now shown as {expr}±0xNN)
+ui.anchor.unresolved           = anchor: {expr} (cannot evaluate now; re-evaluated at next stop)
+ui.anchor.cleared              = anchor cleared (back to plain 0x… display)
+ui.anchor.none                 = no anchor set (set: anchor <expr>, e.g. anchor $sp / anchor main; clear: anchor -)
 help.cmd.baseon                = show disassembly addresses as real addresses (default)
 help.cmd.mouse                 = mouse on/off (toggle if omitted). ON = click/drag select-copy, OFF = back to the terminal's own selection
 help.cmd.autocmd               = toggle auto-applying commands/<UUID>.ta2cmd when a dylib loads (shows status if omitted; start with --no-autocmd to disable)

@@ -302,7 +302,7 @@ private:
     std::vector<Msg> notices; bool stopped = false;
     { std::lock_guard<std::mutex> lk(sink_.mu); fin.swap(sink_.finished); notices.swap(sink_.notices);
       stopped = sink_.justStopped; sink_.justStopped = false; }
-    if (stopped) { cursor_ = 0; status_.clear(); viewThread_ = 0; threadSel_ = 0; focus_ = Focus::Disasm; } // 新しい停止は停止スレッドへ・PC 追従
+    if (stopped) { cursor_ = 0; status_.clear(); viewThread_ = 0; threadSel_ = 0; focus_ = Focus::Disasm; refreshAnchor(); } // 新しい停止は停止スレッドへ・PC 追従・anchor 再評価
     for (auto& m : notices) { std::string s = tr_.tr(m); if (!s.empty()) status_ = s; }
     for (auto& [req, res] : fin) {
       // 結果メッセージを状態行へ（＋アドレス記述）
@@ -343,9 +343,40 @@ private:
     }
   }
 
+  // :anchor の式を（停止中なら）今の状態で再評価する。停止毎・設定時に呼ぶ。
+  void refreshAnchor() {
+    if (anchorExpr_.empty()) { anchorValid_ = false; return; }
+    uint64_t v = 0;
+    anchorValid_ = (dbg_.state() == RunState::Stopped) && dbg_.evalExpr(anchorExpr_, v);
+    if (anchorValid_) anchorVal_ = v;
+  }
+  // 逆アセンブル行のアドレス表示。anchor 優先（式±off）、無ければ baseoff（イメージ相対）、無ければ生アドレス。
+  std::string fmtAddrDisp(uint64_t a, uint64_t imageBase) {
+    char b[48];
+    if (anchorValid_) {
+      if (a >= anchorVal_) snprintf(b, sizeof(b), "%s+0x%llx", anchorExpr_.c_str(), (unsigned long long)(a - anchorVal_));
+      else                 snprintf(b, sizeof(b), "%s-0x%llx", anchorExpr_.c_str(), (unsigned long long)(anchorVal_ - a));
+      return b;
+    }
+    uint64_t disp = (baseRel_ && imageBase) ? (a - imageBase) : a;
+    snprintf(b, sizeof(b), "0x%012llx", (unsigned long long)disp);
+    return b;
+  }
+
   void handleUi(const UiAction& a) {
     switch (a.kind) {
       case UiAction::Quit: quit_ = true; break;
+      case UiAction::SetAnchor:
+        if (a.text.empty()) {
+          if (anchorExpr_.empty()) status_ = tr_.tr(Msg::of(MsgId::UiAnchorNone));
+          else { refreshAnchor(); status_ = tr_.tr(Msg::of(anchorValid_ ? MsgId::UiAnchorSet : MsgId::UiAnchorUnresolved).str("expr", anchorExpr_)); }
+        } else if (a.text == "-" || a.text == "off") {
+          anchorExpr_.clear(); anchorValid_ = false; status_ = tr_.tr(Msg::of(MsgId::UiAnchorCleared));
+        } else {
+          anchorExpr_ = a.text; refreshAnchor();
+          status_ = tr_.tr(Msg::of(anchorValid_ ? MsgId::UiAnchorSet : MsgId::UiAnchorUnresolved).str("expr", anchorExpr_));
+        }
+        break;
       case UiAction::ShowRegisters: openOverlay(tr_.tr(Msg::of(MsgId::UiRegsTitle)), report_.registers(dbg_.registers())); break;
       case UiAction::ShowRegister: { uint64_t v = 0; if (dbg_.readRegister(a.text, v)) { char b[32]; snprintf(b, sizeof(b), "0x%llx", (unsigned long long)v); status_ = a.text + " = " + b; } else status_ = tr_.tr(Msg::of(MsgId::UiUnknownRegister).str("name", a.text)); break; }
       case UiAction::ShowVectorRegisters: openOverlay(tr_.tr(Msg::of(MsgId::UiVecTitle)), report_.vectorRegisters(dbg_.vectorRegisters(), a.text)); break;
@@ -518,8 +549,7 @@ private:
       }
       std::string mark = l.bp.kind != BpMark::None ? (l.bp.kind == BpMark::Soft ? "\x1b[31m●\x1b[0m" : "\x1b[33m◆\x1b[0m") : " ";
       std::string cur = l.isPc ? "\x1b[1m▸\x1b[0m" : " ";
-      uint64_t disp = (baseRel_ && dr.imageBase) ? (l.addr - dr.imageBase) : l.addr;
-      char ab[24]; snprintf(ab, sizeof(ab), "0x%012llx", (unsigned long long)disp);
+      std::string ab = fmtAddrDisp(l.addr, dr.imageBase);
       std::string line = mark + cur + " " + ab + "  " + l.mnemonic + (l.opStr.empty() ? "" : (" " + l.opStr));
       term_.putAt(0, top + y, ui::fitWidth(line, cols));
       rowAddr_[top + y] = l.addr; // この画面行＝この命令（マウスクリック用）
@@ -668,6 +698,7 @@ private:
   std::vector<std::string> overlay_; int overlayTop_ = 0;
   uint64_t cursor_ = 0; // 0 = PC 追従
   bool baseRel_ = false; // 逆アセンブルのアドレスをイメージ先頭相対で表示（:baseoff）
+  std::string anchorExpr_; uint64_t anchorVal_ = 0; bool anchorValid_ = false; // :anchor（式±off 表示）
   int layout_ = 0;       // 0=標準 / 1=コード広め / 2=逆アセンブルのみ / 3=レジスタ重視（l で巡回）
   std::unordered_map<RequestId, UiAction> pending_;
 

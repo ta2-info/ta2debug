@@ -559,6 +559,7 @@ ParseResult hIntel(Ctx c) { cmd::SetDisasmSyntax s; s.intel = true; return poste
 ParseResult hAtandt(Ctx c) { cmd::SetDisasmSyntax s; s.intel = false; return posted(c, s); }
 ParseResult hBaseoff(Ctx) { UiAction a = action(UiAction::SetBaseRelative); a.flag = true; return ui(a); }
 ParseResult hBaseon(Ctx) { UiAction a = action(UiAction::SetBaseRelative); a.flag = false; return ui(a); }
+ParseResult hAnchor(Ctx c) { return ui(action(UiAction::SetAnchor, trimStr(c.arg))); }
 ParseResult hMouse(Ctx c) {
   if (c.arg == "on" || c.arg == "off") {
     UiAction a = action(UiAction::SetMouse);
@@ -644,6 +645,7 @@ std::vector<CommandSpec> buildTable() {
     {"atandt",  {"att"},     {"atandt"},            G::Display, "",                     N, MsgId::HelpAtandt,  0, hAtandt},
     {"baseoff", {},          {"baseoff"},           G::Display, "",                     N, MsgId::HelpBaseoff, U, hBaseoff},
     {"baseon",  {},          {"baseon"},            G::Display, "",                     N, MsgId::HelpBaseon,  U, hBaseon},
+    {"anchor",  {},          {"anchor"},            G::Display, "[expr|-]",             N, MsgId::HelpAnchor,  U | T, hAnchor},
     {"mouse",   {},          {"mouse"},             G::Display, "[on|off]",             N, MsgId::HelpMouse,   U | T, hMouse},
     {"autocmd", {},          {"autocmd"},           G::Display, "[on|off]",             MsgId::UsageAutocmd, MsgId::HelpAutocmd, U | T, hAutocmd},
     // --- その他 ---
