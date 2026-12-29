@@ -140,6 +140,16 @@ public:
   // 型が無ければ空（err に理由）。-g/dSYM 前提。停止中でなくても attach 中なら読める。
   std::vector<std::string> structDump(const std::string& typeName, uint64_t addr, std::string& err);
 
+  // :what / describe 用の VM リージョン情報。指定アドレスを含むリージョンの範囲・保護・用途タグ。
+  struct RegionInfo {
+    bool ok = false;
+    uint64_t base = 0, size = 0;
+    int prot = 0;          // 現在保護（VM_PROT_READ|WRITE|EXECUTE）
+    unsigned userTag = 0;  // VM_MEMORY_*（STACK / MALLOC 系 など）
+    int shareMode = 0;     // SM_*
+  };
+  bool regionOf(uint64_t addr, RegionInfo& out); // addr を含むリージョン（穴/未attach は false）
+
   // :what <addr>: アドレスの正体推定（イメージ/セグメント/セクション・VM リージョン・vtable/文字列・
   // ポインタ先）を日本語ラベル付きの行で返す（先頭は "0x.. の正体:" 見出し）。
   std::vector<std::string> whatIs(uint64_t addr);

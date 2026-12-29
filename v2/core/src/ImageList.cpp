@@ -123,6 +123,7 @@ bool ImageList::parseMachO(uint64_t loadAddr, Image& out) {
       seg.name = std::string(sc->segname, strnlen(sc->segname, sizeof(sc->segname)));
       seg.vmaddr = sc->vmaddr; seg.vmsize = sc->vmsize;
       seg.fileoff = sc->fileoff; seg.filesize = sc->filesize;
+      seg.initprot = sc->initprot;
       out.segments.push_back(seg);
       if (seg.name == "__TEXT") { textVmaddr = sc->vmaddr; out.textSize = sc->vmsize; haveText = true; }
       // セグメント内セクションを走査して __unwind_info（compact unwind）を記録（CFI 用）。
@@ -130,6 +131,7 @@ bool ImageList::parseMachO(uint64_t loadAddr, Image& out) {
       for (uint32_t s = 0; s < sc->nsects && sp + sizeof(struct section_64) <= p + lc->cmdsize; s++) {
         auto* sec = reinterpret_cast<const struct section_64*>(sp);
         std::string sname(sec->sectname, strnlen(sec->sectname, sizeof(sec->sectname)));
+        { Section S; S.seg = seg.name; S.name = sname; S.addr = sec->addr; S.size = sec->size; S.flags = sec->flags; out.sections.push_back(S); }
         if (sname == "__unwind_info") { out.unwindVmaddr = sec->addr; out.unwindSize = sec->size; }
         else if (sname == "__eh_frame") { out.ehframeVmaddr = sec->addr; out.ehframeSize = sec->size; }
         else if (sname == "__stubs") {

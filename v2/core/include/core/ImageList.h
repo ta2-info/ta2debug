@@ -17,6 +17,16 @@ struct Segment {
   uint64_t vmsize = 0;
   uint64_t fileoff = 0;
   uint64_t filesize = 0;
+  uint32_t initprot = 0; // 初期保護（VM_PROT_*）。__TEXT=r-x, __DATA=rw- など（:what 用）
+};
+
+// セクション（:what の正体判定用。__text/__cstring/__const/__got 等）。
+struct Section {
+  std::string seg;      // 所属セグメント名（__TEXT / __DATA / __DATA_CONST …）
+  std::string name;     // セクション名（__text / __cstring / __const …）
+  uint64_t addr = 0;    // ファイル上 vmaddr（実アドレス = addr + slide）
+  uint64_t size = 0;
+  uint32_t flags = 0;   // section_64.flags（S_* 種別＋属性）
 };
 
 struct Image {
@@ -40,10 +50,22 @@ struct Image {
   bool hasSymtab = false;
   uint32_t symoff = 0, nsyms = 0, stroff = 0, strsize = 0;
   std::vector<Segment> segments;
+  std::vector<Section> sections;   // 全セクション（:what の正体判定用）
 
   // 実行時のアドレス範囲（__TEXT）
   bool containsText(uint64_t addr) const {
     return textSize && addr >= loadAddr && addr < loadAddr + textSize;
+  }
+  // addr（実行時アドレス）を含むセグメント／セクション（無ければ nullptr）。:what 用。
+  const Segment* segmentAt(uint64_t addr) const {
+    for (const auto& s : segments)
+      if (s.vmsize && addr >= s.vmaddr + slide && addr < s.vmaddr + slide + s.vmsize) return &s;
+    return nullptr;
+  }
+  const Section* sectionAt(uint64_t addr) const {
+    for (const auto& s : sections)
+      if (s.size && addr >= s.addr + slide && addr < s.addr + slide + s.size) return &s;
+    return nullptr;
   }
   // __unwind_info / __eh_frame の実行時アドレス（スライド適用後）。無ければ 0。
   uint64_t unwindInfoAddr() const { return unwindVmaddr ? unwindVmaddr + slide : 0; }
