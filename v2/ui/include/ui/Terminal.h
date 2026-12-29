@@ -68,8 +68,9 @@ private:
   bool hoverActive_ = false;                     // ホバー下線中か
   int hoverRow_ = 0, hoverC0_ = 0, hoverC1_ = 0; // 下線する語の位置（1 行・列範囲）
   void drawSelectionOverlay();                   // flush 直前に選択セルを反転でバッファへ重ねる
-  void drawHoverOverlay();                       // flush 直前にホバー語へ下線を重ねる
+  void drawHoverOverlay();                       // flush 直前にホバー語へ下線を重ねる（選択と重なるセルは反転＋下線）
   void selRowSpan(int r, int r0, int c0, int r1, int c1, int& a, int& b) const; // 行 r の選択列範囲
+  bool cellInSelection(int r, int c) const;      // (r,c) が現在の選択範囲内か（下線と反転の両立判定）
   void ensureCells();
   // 元 termios をバイト列で控える（.cpp で struct termios に復元）。macOS の termios は 72 バイト。
   unsigned char saved_[128] = {0};

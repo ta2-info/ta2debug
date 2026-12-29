@@ -230,7 +230,18 @@ void Terminal::setHover(int row, int c0, int c1) {
 }
 void Terminal::clearHover() { hoverActive_ = false; }
 
-// ホバー語へ下線（\x1b[4m）を重ねる。選択の反転と同様、毎フレーム putAt の通常表示で上書きされる。
+// (r,c) が現在の選択範囲内か。drawSelectionOverlay と同じ境界（読み順/矩形）で判定する。
+bool Terminal::cellInSelection(int r, int c) const {
+  if (!selActive_) return false;
+  int r0 = selR0_, c0 = selC0_, r1 = selR1_, c1 = selC1_;
+  if (r0 > r1 || (r0 == r1 && c0 > c1)) { std::swap(r0, r1); std::swap(c0, c1); }
+  if (r < r0 || r > r1) return false;
+  int a, b; selRowSpan(r, r0, c0, r1, c1, a, b);
+  return c >= a && c <= b;
+}
+
+// ホバー語へ下線（\x1b[4m）を重ねる。選択（反転）と重なるセルは反転＋下線の両方を出して両立させる。
+// selection → hover の順で flush するので、重なりは最後のこの emit で反転＋下線に上書きされる。
 void Terminal::drawHoverOverlay() {
   if (!hoverActive_ || cells_.empty()) return;
   int r = hoverRow_; if (r < 0 || r >= rows_ || r >= (int)cells_.size()) return;
@@ -239,7 +250,7 @@ void Terminal::drawHoverOverlay() {
     const std::string& g = cells_[r][c];
     if (g.empty()) continue; // 全角の継続セル
     char pos[32]; snprintf(pos, sizeof(pos), "\x1b[%d;%dH", r + 1, c + 1);
-    buf_ += pos; buf_ += "\x1b[4m"; buf_ += g; buf_ += "\x1b[0m";
+    buf_ += pos; buf_ += cellInSelection(r, c) ? "\x1b[7m\x1b[4m" : "\x1b[4m"; buf_ += g; buf_ += "\x1b[0m";
   }
 }
 
