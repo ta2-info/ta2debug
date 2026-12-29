@@ -261,13 +261,17 @@ private:
     }
   }
   static std::string fmtHex(uint64_t a) { char b[24]; snprintf(b, sizeof(b), "0x%llx", (unsigned long long)a); return b; }
-  // 現在の選択テキストを式 1 本に整える（先頭行のみ・前後空白除去）。
+  // 現在の選択テキストを式 1 本に整える。先頭行のみ・前後空白除去に加え、2 個以上連続する空白で切る。
+  // backtrace 行は式と注記（"start+0x1ce  ← [sp] から復元" 等）を 2 空白で区切るので、注記ごと
+  // 過剰選択しても式だけを取り出せる（1 空白は式の一部＝"a + b" を壊さない）。
   std::string selectionExpr() {
     std::string s = term_.copySelection();
     size_t nl = s.find('\n'); if (nl != std::string::npos) s = s.substr(0, nl);
     size_t a = s.find_first_not_of(" \t"); if (a == std::string::npos) return "";
-    size_t b = s.find_last_not_of(" \t");
-    return s.substr(a, b - a + 1);
+    s = s.substr(a);                                     // 先頭空白を落としてから
+    size_t dbl = s.find("  "); if (dbl != std::string::npos) s = s.substr(0, dbl); // 2+ 空白＝注記境界で切る
+    size_t b = s.find_last_not_of(" \t"); if (b != std::string::npos) s = s.substr(0, b + 1);
+    return s;
   }
 
   void key(int c) {
