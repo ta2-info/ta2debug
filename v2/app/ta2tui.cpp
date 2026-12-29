@@ -180,6 +180,8 @@ private:
         else if (focus_ == Focus::Backtrace) btTop_++; // backtrace を 1 行下へ（上限は renderBacktrace でクランプ）
         else { uint64_t base = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (base) cursor_ = dbg_.insnAfter(base); }
         break;
+      case 0x06: pageScroll(+1); break; // Ctrl+F: フォーカス枠を 1 ページ進める
+      case 0x02: pageScroll(-1); break; // Ctrl+B: フォーカス枠を 1 ページ戻す
       default: break;
     }
   }
@@ -225,6 +227,8 @@ private:
       case KeyEsc: case 'q': mode_ = Mode::Normal; status_.clear(); break;
       case KeyUp:   if (bpeSel_ > 0) bpeSel_--; break;
       case KeyDown: if (bpeSel_ < n - 1) bpeSel_++; break;
+      case 6 /*C-f*/: bpeSel_ = std::min(n - 1, bpeSel_ + std::max(1, term_.rows() - 5)); break;
+      case 2 /*C-b*/: bpeSel_ = std::max(0, bpeSel_ - std::max(1, term_.rows() - 5)); break;
       case ' ': if (n > 0) { dbg_.post(cmd::ToggleEnabled{BpRef(bpe_[bpeSel_].id)}); } break;        // 有効⇄無効
       case 'd': case 127: if (n > 0) { dbg_.post(cmd::RemoveBreakpoint{BpRef(bpe_[bpeSel_].id)}); } break; // 削除
       case 'h': if (n > 0) { const auto& b = bpe_[bpeSel_]; // Soft⇄HW 実行 切替（ウォッチは対象外）
@@ -267,6 +271,8 @@ private:
       case '\t': symsSortAddr_ = !symsSortAddr_; symsRebuild(); break;
       case KeyUp:   if (symsSel_ > 0) symsSel_--; break;
       case KeyDown: if (symsSel_ < n - 1) symsSel_++; break;
+      case 6 /*C-f*/: symsSel_ = std::min(n - 1, symsSel_ + std::max(1, term_.rows() - 5)); break;
+      case 2 /*C-b*/: symsSel_ = std::max(0, symsSel_ - std::max(1, term_.rows() - 5)); break;
       case 127: case 8: if (!symsFilter_.empty()) { symsFilter_.pop_back(); symsRebuild(); } break;
       default: if (c >= 0x20 && c < 0x7f) { symsFilter_ += (char)c; symsRebuild(); } break;
     }
@@ -285,8 +291,8 @@ private:
       case KeyEsc: case 'q': overlay_.clear(); overlayTop_ = 0; break;
       case KeyUp:   if (overlayTop_ > 0) overlayTop_--; break;
       case KeyDown: if (overlayTop_ < maxTop) overlayTop_++; break;
-      case ' ': overlayTop_ = std::min(maxTop, overlayTop_ + avail); break;
-      case 'b': overlayTop_ = std::max(0, overlayTop_ - avail); break;
+      case ' ': case 6 /*C-f*/: overlayTop_ = std::min(maxTop, overlayTop_ + avail); break;
+      case 'b': case 2 /*C-b*/: overlayTop_ = std::max(0, overlayTop_ - avail); break;
       case 'g': overlayTop_ = 0; break;
       case 'G': overlayTop_ = maxTop; break;
       case ':': overlay_.clear(); overlayTop_ = 0; cmdMode_ = true; cmdline_.clear(); break;
@@ -421,7 +427,7 @@ private:
         add(MsgId::UiHelpKeysTitle);
         for (MsgId m : { MsgId::UiKeyColon, MsgId::UiKeyStep, MsgId::UiKeyNext, MsgId::UiKeyNextHw,
                          MsgId::UiKeyCont, MsgId::UiKeyReg, MsgId::UiKeyBp, MsgId::UiKeyLayout,
-                         MsgId::UiKeyThread, MsgId::UiKeyCursor, MsgId::UiKeyEsc, MsgId::UiKeyQuit })
+                         MsgId::UiKeyThread, MsgId::UiKeyCursor, MsgId::UiKeyPage, MsgId::UiKeyEsc, MsgId::UiKeyQuit })
           lines.push_back("  " + tr_.tr(Msg::of(m)));
         lines.push_back("");
         add(MsgId::UiHelpCmdsTitle);
@@ -489,6 +495,21 @@ private:
     cursor_ = 0; btTop_ = 0; // 新スレッドは PC 追従・backtrace 先頭から
   }
 
+  // Ctrl+F / Ctrl+B: フォーカス中の枠を 1 ページ（直近に描画した表示行数）進める／戻す。
+  // ページ幅は各 render* が記録した可視行数。上限はそれぞれのクランプ（render / threadSelMove）に任せる。
+  void pageScroll(int dir) {
+    if (dbg_.state() != RunState::Stopped) return;
+    if (focus_ == Focus::Threads) { int p = std::max(1, threadRows_); for (int k = 0; k < p; k++) threadSelMove(dir); }
+    else if (focus_ == Focus::Backtrace) { btTop_ += dir * std::max(1, btRows_); if (btTop_ < 0) btTop_ = 0; } // 上限は renderBacktrace でクランプ
+    else { // Disasm: カーソルを 1 画面分の命令だけ移動（cursor_==0 は PC 起点）
+      int p = std::max(1, disasmRows_);
+      uint64_t base = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (!base) return;
+      if (dir > 0) { for (int k = 0; k < p; k++) base = dbg_.insnAfter(base); }
+      else { uint64_t b = dbg_.disasmBack(base, p); if (b) base = b; }
+      cursor_ = base;
+    }
+  }
+
   // ---- 描画 ----
   void render() {
     int rows = term_.rows(), cols = term_.cols();
@@ -541,6 +562,7 @@ private:
   // スレッド枠（★=停止スレッド / 👁=表示中。Tab でフォーカスし ↑↓ で表示切替）。
   int renderThreads(int top, int h, int cols, const std::vector<ThreadInfo>& th) {
     bool focus = (focus_ == Focus::Threads);
+    threadRows_ = std::max(1, h - 1); // 見出し 1 行を除いた可視行数（Ctrl+F/B の 1 ページ幅）
     ThreadId viewT = viewThread_;
     std::string title = std::string(focus ? "▶" : "") + "threads " + std::to_string(th.size());
     term_.putAt(0, top, "\x1b[2m" + title + "\x1b[0m");
@@ -559,6 +581,7 @@ private:
   }
 
   int renderDisasm(int top, int h, int cols) {
+    disasmRows_ = std::max(1, h); // Ctrl+F/B の 1 ページ幅
     // 関数見出し・ソース行も 1 行と数えて枠の高さ h で打ち切る（withSource + maxRows）。
     DisasmOptions o; o.withSource = true; o.maxRows = h;
     DisasmResult dr = dbg_.disassemble(viewTop(), h, o, viewThread_);
@@ -682,6 +705,7 @@ private:
     bool focus = (focus_ == Focus::Backtrace);
     auto frames = dbg_.backtrace(viewThread_, viewThread_ != 0); // 別スレッドは軽量走査
     int visible = h - 1; if (visible < 1) visible = 1;           // 見出し 1 行を除いた表示可能行数
+    btRows_ = visible;                                           // Ctrl+F/B の 1 ページ幅
     int maxTop = std::max(0, (int)frames.size() - visible);
     if (btTop_ > maxTop) btTop_ = maxTop;                        // Tab 未フォーカスでもクランプ（枠縮小/スレッド切替に追従）
     if (btTop_ < 0) btTop_ = 0;
@@ -739,6 +763,7 @@ private:
   ThreadId viewThread_ = 0;  // 表示中スレッド（0=停止スレッド）。他スレッドの reg/逆アセ/bt を覗く
   int threadSel_ = 0;        // スレッド一覧の選択位置
   int btTop_ = 0;            // backtrace 枠のスクロール位置（Focus::Backtrace 時に ↑↓ で移動）
+  int disasmRows_ = 1, btRows_ = 1, threadRows_ = 1; // 直近に描画した各枠の可視行数（Ctrl+F/B の 1 ページ幅）
 
   bool quit_ = false, cmdMode_ = false;
   std::string cmdline_, status_;
