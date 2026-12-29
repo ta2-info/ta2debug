@@ -290,6 +290,7 @@ private:
       case 'N': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; cmd::StepOver s; s.hw = true; dbg_.post(s); } break; // Shift+N: HW ブレイクで step-over（nh）
       case 'c': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; status_.clear(); dbg_.post(cmd::Continue{}); } break;
       case 'r': runLine("reg"); break;
+      case 'a': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; status_.clear(); runLine("auto"); } break; // auto（call/syscall/ret の出入りで自動停止しながら継続）
       case 'l': layout_ = (layout_ + 1) % 4; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break;
       case 'L': layout_ = (layout_ + 3) % 4; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break; // 逆回し
       case '1': case '2': case '3': case '4': // 数字で直接レイアウト選択（1〜4 = layout 0〜3）
@@ -582,7 +583,7 @@ private:
         auto add = [&](MsgId m) { lines.push_back(tr_.tr(Msg::of(m))); };
         add(MsgId::UiHelpKeysTitle);
         for (MsgId m : { MsgId::UiKeyColon, MsgId::UiKeyStep, MsgId::UiKeyNext, MsgId::UiKeyNextHw,
-                         MsgId::UiKeyCont, MsgId::UiKeyReg, MsgId::UiKeyBp, MsgId::UiKeyLayout,
+                         MsgId::UiKeyCont, MsgId::UiKeyAuto, MsgId::UiKeyReg, MsgId::UiKeyBp, MsgId::UiKeyLayout,
                          MsgId::UiKeyThread, MsgId::UiKeyCursor, MsgId::UiKeyPage, MsgId::UiKeyEsc, MsgId::UiKeyQuit })
           lines.push_back("  " + tr_.tr(Msg::of(m)));
         lines.push_back("");
@@ -766,6 +767,18 @@ private:
       std::string cur = l.isPc ? "\x1b[1m▸\x1b[0m" : " ";
       std::string ab = fmtAddrDisp(l.addr, dr.imageBase);
       std::string line = mark + cur + " " + ab + "  " + l.mnemonic + (l.opStr.empty() ? "" : (" " + l.opStr));
+      // 飛び先シンボル／システムコールを行末に注釈（v1 と同じ "  ; " / "  ; → " 形式。注釈名も含む）。
+      if (l.target) {
+        if (!l.target->indirect) { // 直接 call/jmp: 解決済みシンボルを付す
+          if (l.target->resolved && !l.target->symbol.empty()) line += "  \x1b[2m; " + l.target->symbol + "\x1b[0m";
+        } else if (l.target->resolved) { // 間接 call/jmp を PC 行でレジスタ状況から解いた飛び先
+          char hb[24]; snprintf(hb, sizeof(hb), "0x%llx", (unsigned long long)l.target->addr);
+          line += std::string("  \x1b[2m; \xe2\x86\x92 ") + hb + (l.target->symbol.empty() ? "" : ("  " + l.target->symbol)) + "\x1b[0m";
+        } else {
+          line += "  \x1b[2m; \xe2\x86\x92 " + tr_.tr(Msg::of(MsgId::UiBranchUnresolved)) + "\x1b[0m";
+        }
+      }
+      if (l.syscall) line += "  \x1b[2m; \xe2\x86\x92 " + l.syscall->text() + "\x1b[0m"; // これから呼ぶシステムコール
       term_.putAt(0, top + y, ui::fitWidth(line, cols));
       rowAddr_[top + y] = l.addr; // この画面行＝この命令（マウスクリック用）
       // Shift/Option クリックの対象: call/jmp で飛び先が解けていれば呼び出し先、無ければ行自身。

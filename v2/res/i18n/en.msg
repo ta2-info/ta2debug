@@ -320,6 +320,7 @@ ui.anchor.unresolved           = anchor: {expr} (cannot evaluate now; re-evaluat
 ui.anchor.cleared              = anchor cleared (back to plain 0x… display)
 ui.anchor.none                 = no anchor set (set: anchor <expr>, e.g. anchor $sp / anchor main; function-relative: anchor auto)
 ui.anchor.auto                 = anchor: auto (TEXT code shown function-relative as func+0xNN)
+ui.disasm.branch_unresolved    = (cannot resolve branch target)
 help.cmd.baseon                = show disassembly addresses as real addresses (default)
 help.cmd.mouse                 = mouse on/off (toggle if omitted). ON = click/drag select-copy, OFF = back to the terminal's own selection
 help.cmd.autocmd               = toggle auto-applying commands/<UUID>.ta2cmd when a dylib loads (shows status if omitted; start with --no-autocmd to disable)
@@ -368,6 +369,7 @@ ui.key.step                    = s        step into
 ui.key.next                    = n        step over
 ui.key.next_hw                 = N        step over (skip the call via a HW breakpoint)
 ui.key.cont                    = c        continue
+ui.key.auto                    = a        auto (continue, auto-stopping at call/syscall/ret boundaries)
 ui.key.reg                     = r        show registers
 ui.key.bp                      = b        toggle breakpoint at cursor/PC
 ui.key.layout                  = l / L / 1-4   change layout (l next, L prev, digit direct)
