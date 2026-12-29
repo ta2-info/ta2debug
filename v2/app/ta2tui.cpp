@@ -153,6 +153,9 @@ private:
       case 'c': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; status_.clear(); dbg_.post(cmd::Continue{}); } break;
       case 'r': runLine("reg"); break;
       case 'l': layout_ = (layout_ + 1) % 4; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break;
+      case 'L': layout_ = (layout_ + 3) % 4; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break; // 逆回し
+      case '1': case '2': case '3': case '4': // 数字で直接レイアウト選択（1〜4 = layout 0〜3）
+        layout_ = c - '1'; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break;
       case 'b': { uint64_t a = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (a) dbg_.post(cmd::ToggleBreakpointAt{a}); break; } // カーソル/PC にブレイク
       case '\t': { auto th = dbg_.threads(); if (th.size() > 1) { focus_ = (focus_ == Focus::Disasm) ? Focus::Threads : Focus::Disasm;
         if (focus_ == Focus::Threads) for (int i = 0; i < (int)th.size(); i++) // 選択を表示中スレッドへ合わせる
@@ -161,11 +164,11 @@ private:
       case KeyEsc: if (dbg_.job().showing) { dbg_.cancel(); status_ = tr_.tr(Msg::of(MsgId::UiSearchCancelled)); } break;
       case KeyUp:
         if (focus_ == Focus::Threads) threadSelMove(-1);
-        else if (cursor_) cursor_ = dbg_.insnBefore(viewTop(), cursor_);
+        else { uint64_t base = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (base) { uint64_t p = dbg_.disasmBack(base, 1); cursor_ = p ? p : base; } } // cursor_==0（PC 追従）なら PC を起点に。上は disasmBack で 1 命令前へ
         break;
       case KeyDown:
         if (focus_ == Focus::Threads) threadSelMove(+1);
-        else if (cursor_) cursor_ = dbg_.insnAfter(cursor_);
+        else { uint64_t base = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (base) cursor_ = dbg_.insnAfter(base); }
         break;
       default: break;
     }
