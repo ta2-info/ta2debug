@@ -287,7 +287,7 @@ std::vector<std::string> TextReport::examine(const ExamineResult& ex) const {
 
 std::vector<std::string> TextReport::help() const {
   std::vector<std::string> out;
-  out.push_back(tr_.tr(Msg::of(MsgId::UiHelpTitle)));
+  out.push_back(tr_.tr(Msg::of(MsgId::UiHelpTitle).str("app", appName_)));
   for (const auto& sp : CommandInterpreter::table()) {
     std::string line = std::string("  ") + sp.name;
     if (sp.args && sp.args[0]) line += std::string(" ") + sp.args;

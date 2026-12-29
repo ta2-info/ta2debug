@@ -70,7 +70,7 @@ public:
   }
   McpEngine()
     : dbg_(mcpOptions()), tr_(loadCatalog(detectLocaleLang()), detectLocaleLang()),
-      interp_(dbg_), report_(tr_, dbg_) {
+      interp_(dbg_), report_(tr_, dbg_, "ta2mcp") {
     sub_ = dbg_.subscribe(&sink_);
     // autocmd（dylib ロード時の .ta2cmd）を任意コマンドとして適用: parseOnly で捕獲し execInline で同期実行。
     dbg_.setAutocmdHook([this](const std::string& line) -> bool {

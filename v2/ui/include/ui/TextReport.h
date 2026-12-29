@@ -18,7 +18,9 @@ namespace ui {
 // 構造化結果 → 行。Translator を保持して Msg を翻訳する。Debugger は補助クエリ（describe 等）用。
 class TextReport {
 public:
-  TextReport(const Translator& tr, engine::Debugger& dbg) : tr_(tr), dbg_(dbg) {}
+  // appName は help 見出しに差し込むフロントエンド名（例 "ta2tui"）。各フロントが自分の名前を渡す。
+  TextReport(const Translator& tr, engine::Debugger& dbg, std::string appName = "ta2debug")
+    : tr_(tr), dbg_(dbg), appName_(std::move(appName)) {}
 
   const Translator& translator() const { return tr_; }
   std::string tr(const Msg& m) const { return tr_.tr(m); }
@@ -56,6 +58,7 @@ public:
 private:
   const Translator& tr_;
   engine::Debugger& dbg_;
+  std::string appName_; // help 見出しのフロントエンド名
 };
 
 } // namespace ui

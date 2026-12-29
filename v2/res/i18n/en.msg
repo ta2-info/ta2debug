@@ -357,7 +357,7 @@ ui.ann.no_uuid_suffix          = (no UUID = cannot save)
 ui.ann.no_name                 = (no name)
 ui.ann.none                    = (no annotations)
 ui.examine.none                = (nothing to show)
-ui.help.title                  = ta2debug command list
+ui.help.title                  = {app} command list
 ui.title.breakpoints           = Breakpoints
 ui.title.images                = Images
 ui.title.segments              = Segments

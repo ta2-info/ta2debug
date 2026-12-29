@@ -389,7 +389,7 @@ TA2_MSG(UiAnnNoUuidSuffix,        "ui.ann.no_uuid_suffix",         "（UUID 無�
 TA2_MSG(UiAnnNoName,              "ui.ann.no_name",                "(名前なし)")
 TA2_MSG(UiAnnNone,                "ui.ann.none",                   "(注釈なし)")
 TA2_MSG(UiExamineNone,            "ui.examine.none",               "(表示なし)")
-TA2_MSG(UiHelpTitle,              "ui.help.title",                 "ta2debug コマンド一覧")
+TA2_MSG(UiHelpTitle,              "ui.help.title",                 "{app} コマンド一覧")
 
 // --- TUI 専用（オーバレイ見出し・ヒント） ---
 TA2_MSG(UiTitleBreakpoints,       "ui.title.breakpoints",          "ブレイク")

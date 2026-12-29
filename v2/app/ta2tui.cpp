@@ -58,7 +58,7 @@ struct TuiSink : IEventSink {
 class TuiApp {
 public:
   TuiApp() : dbg_(EngineOptions::interactive()), tr_(loadCatalog(detectLocaleLang()), detectLocaleLang()),
-             interp_(dbg_), report_(tr_, dbg_) {
+             interp_(dbg_), report_(tr_, dbg_, "ta2tui") {
     sub_ = dbg_.subscribe(&sink_);
     // autocmd（dylib ロード時の .ta2cmd）を任意コマンドとして適用: parseOnly で捕獲し execInline で同期実行。
     // threaded=true だがエンジンスレッドの停止処理内から呼ばれ、parseOnly/execInline はロックを取らない。

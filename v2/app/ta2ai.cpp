@@ -47,7 +47,7 @@ void emit1(const std::string& l) { fwrite(l.data(), 1, l.size(), stdout); fputc(
 class BatchApp {
 public:
   BatchApp()
-    : dbg_(EngineOptions::batch()), tr_(loadCatalog(detectLocaleLang()), detectLocaleLang()), interp_(dbg_), report_(tr_, dbg_) {
+    : dbg_(EngineOptions::batch()), tr_(loadCatalog(detectLocaleLang()), detectLocaleLang()), interp_(dbg_), report_(tr_, dbg_, "ta2ai") {
     sub_ = dbg_.subscribe(&sink_);
     // autocmd（dylib ロード時の .ta2cmd）を任意コマンドとして適用: parseOnly で捕獲し execInline で同期実行。
     dbg_.setAutocmdHook([this](const std::string& line) -> bool {
