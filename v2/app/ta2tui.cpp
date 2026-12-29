@@ -157,18 +157,27 @@ private:
       case '1': case '2': case '3': case '4': // 数字で直接レイアウト選択（1〜4 = layout 0〜3）
         layout_ = c - '1'; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break;
       case 'b': { uint64_t a = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (a) dbg_.post(cmd::ToggleBreakpointAt{a}); break; } // カーソル/PC にブレイク
-      case '\t': { auto th = dbg_.threads(); if (th.size() > 1) { focus_ = (focus_ == Focus::Disasm) ? Focus::Threads : Focus::Disasm;
+      case '\t': { // 表示中の枠を Tab で巡回（逆アセ → スレッド枠（複数時）→ backtrace 枠 → …）
+        auto th = dbg_.threads();
+        std::vector<Focus> order = { Focus::Disasm };
+        if (th.size() > 1 && layout_ != 2) order.push_back(Focus::Threads); // スレッド枠は複数スレッド時のみ
+        if (layout_ != 2) order.push_back(Focus::Backtrace);                 // backtrace 枠（レイアウト 2 は逆アセのみ）
+        if (order.size() <= 1) { status_ = tr_.tr(Msg::of(MsgId::UiTabNoPane)); break; } // 巡回先なし（押下が効いたと分かるよう案内）
+        int idx = 0; for (int i = 0; i < (int)order.size(); i++) if (order[i] == focus_) { idx = i; break; }
+        focus_ = order[(idx + 1) % order.size()];
         if (focus_ == Focus::Threads) for (int i = 0; i < (int)th.size(); i++) // 選択を表示中スレッドへ合わせる
-          if ((viewThread_ == 0 && th[i].isStopThread) || th[i].id == viewThread_) { threadSel_ = i; break; } }
-        else status_ = tr_.tr(Msg::of(MsgId::UiTabSingleThread)); // スレッド 1 つ＝切替対象なし（押下が効いたと分かるよう案内）
+          if ((viewThread_ == 0 && th[i].isStopThread) || th[i].id == viewThread_) { threadSel_ = i; break; }
+        if (focus_ == Focus::Backtrace) btTop_ = 0; // 先頭（最内フレーム）から
         break; }
       case KeyEsc: if (dbg_.job().showing) { dbg_.cancel(); status_ = tr_.tr(Msg::of(MsgId::UiSearchCancelled)); } break;
       case KeyUp:
         if (focus_ == Focus::Threads) threadSelMove(-1);
+        else if (focus_ == Focus::Backtrace) { if (btTop_ > 0) btTop_--; } // backtrace を 1 行上へ
         else { uint64_t base = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (base) { uint64_t p = dbg_.disasmBack(base, 1); cursor_ = p ? p : base; } } // cursor_==0（PC 追従）なら PC を起点に。上は disasmBack で 1 命令前へ
         break;
       case KeyDown:
         if (focus_ == Focus::Threads) threadSelMove(+1);
+        else if (focus_ == Focus::Backtrace) btTop_++; // backtrace を 1 行下へ（上限は renderBacktrace でクランプ）
         else { uint64_t base = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (base) cursor_ = dbg_.insnAfter(base); }
         break;
       default: break;
@@ -306,7 +315,7 @@ private:
     std::vector<Msg> notices; bool stopped = false;
     { std::lock_guard<std::mutex> lk(sink_.mu); fin.swap(sink_.finished); notices.swap(sink_.notices);
       stopped = sink_.justStopped; sink_.justStopped = false; }
-    if (stopped) { cursor_ = 0; status_.clear(); viewThread_ = 0; threadSel_ = 0; focus_ = Focus::Disasm; refreshAnchor(); } // 新しい停止は停止スレッドへ・PC 追従・anchor 再評価
+    if (stopped) { cursor_ = 0; status_.clear(); viewThread_ = 0; threadSel_ = 0; btTop_ = 0; focus_ = Focus::Disasm; refreshAnchor(); } // 新しい停止は停止スレッドへ・PC 追従・backtrace 先頭・anchor 再評価
     for (auto& m : notices) { std::string s = tr_.tr(m); if (!s.empty()) status_ = s; }
     for (auto& [req, res] : fin) {
       // 結果メッセージを状態行へ（＋アドレス記述）
@@ -477,7 +486,7 @@ private:
     auto th = dbg_.threads(); int n = (int)th.size(); if (n == 0) return;
     threadSel_ = std::max(0, std::min(n - 1, threadSel_ + dir));
     viewThread_ = th[threadSel_].isStopThread ? 0 : th[threadSel_].id;
-    cursor_ = 0; // 新スレッドは PC 追従
+    cursor_ = 0; btTop_ = 0; // 新スレッドは PC 追従・backtrace 先頭から
   }
 
   // ---- 描画 ----
@@ -670,10 +679,26 @@ private:
   }
 
   int renderBacktrace(int top, int h, int cols) {
-    term_.putAt(0, top, "\x1b[2mbacktrace\x1b[0m");
+    bool focus = (focus_ == Focus::Backtrace);
     auto frames = dbg_.backtrace(viewThread_, viewThread_ != 0); // 別スレッドは軽量走査
+    int visible = h - 1; if (visible < 1) visible = 1;           // 見出し 1 行を除いた表示可能行数
+    int maxTop = std::max(0, (int)frames.size() - visible);
+    if (btTop_ > maxTop) btTop_ = maxTop;                        // Tab 未フォーカスでもクランプ（枠縮小/スレッド切替に追従）
+    if (btTop_ < 0) btTop_ = 0;
+    // 見出し: 総フレーム数を常に出す（側枠に収まらなくても「全体が何段あるか」が分かる）。
+    // フォーカス中は ▶ と表示範囲 [先頭-末尾]、スクロール可否(↑↓)を示す。
+    char cnt[48]; snprintf(cnt, sizeof(cnt), "backtrace %d", (int)frames.size());
+    std::string title = std::string(focus ? "▶" : "") + cnt;
+    if ((int)frames.size() > visible) {
+      char rng[48];
+      int lo = btTop_ + 1, hi = std::min((int)frames.size(), btTop_ + visible);
+      snprintf(rng, sizeof(rng), "  [%d-%d]%s", lo, hi, focus ? " ↑↓" : " Tab+↑↓");
+      title += rng;
+    }
+    term_.putAt(0, top, "\x1b[2m" + ui::fitWidth(title, cols) + "\x1b[0m");
     int y = 1;
-    for (auto& f : frames) { if (y >= h) break; term_.putAt(0, top + y, ui::fitWidth("  " + report_.frame(f), cols)); y++; }
+    for (int fi = btTop_; fi < (int)frames.size() && y < h; fi++, y++)
+      term_.putAt(0, top + y, ui::fitWidth("  " + report_.frame(frames[fi]), cols));
     for (; y < h; y++) term_.clearLine(top + y);
     return top + h;
   }
@@ -709,10 +734,11 @@ private:
 
   enum class Mode { Normal, Picker, BpEdit, Syms }; // 全画面の対話モード
   Mode mode_ = Mode::Normal;
-  enum class Focus { Disasm, Threads };       // ↑↓ の対象（Tab で切替）
+  enum class Focus { Disasm, Threads, Backtrace }; // ↑↓ の対象（Tab で巡回）
   Focus focus_ = Focus::Disasm;
   ThreadId viewThread_ = 0;  // 表示中スレッド（0=停止スレッド）。他スレッドの reg/逆アセ/bt を覗く
   int threadSel_ = 0;        // スレッド一覧の選択位置
+  int btTop_ = 0;            // backtrace 枠のスクロール位置（Focus::Backtrace 時に ↑↓ で移動）
 
   bool quit_ = false, cmdMode_ = false;
   std::string cmdline_, status_;

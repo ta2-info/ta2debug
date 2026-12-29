@@ -400,11 +400,11 @@ TA2_MSG(UiKeyCont,                "ui.key.cont",                   "c        継
 TA2_MSG(UiKeyReg,                 "ui.key.reg",                    "r        レジスタ表示")
 TA2_MSG(UiKeyBp,                  "ui.key.bp",                     "b        カーソル/PC にブレイク設定・解除")
 TA2_MSG(UiKeyLayout,              "ui.key.layout",                 "l / L / 1-4   レイアウト切替（l 順回し・L 逆回し・数字で直接）")
-TA2_MSG(UiKeyThread,              "ui.key.thread",                 "Tab      スレッド枠 ⇄ 逆アセンブルを移動（複数スレッド時）")
-TA2_MSG(UiKeyCursor,              "ui.key.cursor",                 "↑ ↓      逆アセンブルのカーソル移動（スレッド枠では選択移動）")
+TA2_MSG(UiKeyThread,              "ui.key.thread",                 "Tab      フォーカス枠を巡回（逆アセ / スレッド枠 / backtrace）")
+TA2_MSG(UiKeyCursor,              "ui.key.cursor",                 "↑ ↓      フォーカス枠内を移動（逆アセ=カーソル / スレッド=選択 / backtrace=スクロール）")
 TA2_MSG(UiKeyEsc,                 "ui.key.esc",                    "ESC      実行中の探索を中止")
 TA2_MSG(UiKeyQuit,                "ui.key.quit",                   "q        終了")
-TA2_MSG(UiTabSingleThread,        "ui.tab.single_thread",          "スレッドは 1 つ（Tab の切替対象なし）")
+TA2_MSG(UiTabNoPane,              "ui.tab.no_pane",                "巡回できる枠がありません（逆アセのみ表示）")
 
 // --- TUI 専用（オーバレイ見出し・ヒント） ---
 TA2_MSG(UiTitleBacktrace,         "ui.title.backtrace",            "バックトレース")
