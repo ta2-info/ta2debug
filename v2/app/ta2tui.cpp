@@ -170,11 +170,8 @@ private:
     if (dbg_.state() != RunState::Stopped) return;
     if (bPaneA_ >= 0 && mrow >= bPaneA_ && mrow < bPaneB_) { btTop_ += dir * step; if (btTop_ < 0) btTop_ = 0; return; } // backtrace 枠（上限は render でクランプ）
     if (tPaneA_ >= 0 && mrow >= tPaneA_ && mrow < tPaneB_) { for (int k = 0; k < step; k++) threadSelMove(dir); return; } // スレッド枠
-    // 既定: 逆アセンブル枠（枠外でも）。カーソルを step 命令ぶん移動。
-    uint64_t base = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (!base) return;
-    if (dir > 0) { for (int k = 0; k < step; k++) base = dbg_.insnAfter(base); }
-    else { uint64_t b = dbg_.disasmBack(base, step); if (b) base = b; }
-    cursor_ = base;
+    // 既定: 逆アセンブル枠（枠外でも）。カーソルを step 命令ぶん移動（表示はカーソルに追従）。
+    for (int k = 0; k < step; k++) moveCursor(dir);
   }
   void mouseUp(int col, int row, int mods) {
     if (!selecting_) return; selecting_ = false;
@@ -216,7 +213,7 @@ private:
           if (mods & 8) { // Option: 式を評価してジャンプ
             uint64_t v = 0;
             if (dbg_.evalExpr(expr, v)) {
-              cursor_ = v;
+              cursor_ = v; dTop_ = v; // ジャンプ: カーソルを表示先頭に（追従解除）
               std::string d = formatDescribe(dbg_.describe(v));
               status_ = tr_.tr(Msg::of(MsgId::UiMouseJump).str("where", d.empty() ? (expr + " = " + fmtHex(v)) : (expr + "  " + d)));
             } else status_ = tr_.tr(Msg::of(MsgId::UiMouseEvalFailed).str("expr", expr));
@@ -231,7 +228,7 @@ private:
       auto st = rowSymAddr_.find(row);
       uint64_t symAddr = (st != rowSymAddr_.end()) ? st->second : lineAddr; // 逆アセ call 行なら呼び出し先、他は行自身
       if (mods & 8) { // Option: ジャンプ（追従解除してそのアドレスへ）
-        cursor_ = symAddr;
+        cursor_ = symAddr; dTop_ = symAddr; // カーソルを表示先頭に
         auto d = rowSymDesc_.find(row);
         std::string where = (d != rowSymDesc_.end() && !d->second.empty()) ? d->second : formatDescribe(dbg_.describe(symAddr));
         if (where.empty()) where = fmtHex(symAddr);
@@ -285,12 +282,12 @@ private:
       case ':': cmdMode_ = true; cmdline_.clear(); cmdCursor_ = 0; status_.clear(); break;
       case 'q': quit_ = true; break;
       // TUI では継続・ステップは単一キー（c/s/n はコマンド表で BatchOnly）。エンジンへ直接 post する。
-      case 's': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dbg_.post(cmd::StepInto{}); } break;
-      case 'n': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dbg_.post(cmd::StepOver{}); } break;
-      case 'N': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; cmd::StepOver s; s.hw = true; dbg_.post(s); } break; // Shift+N: HW ブレイクで step-over（nh）
-      case 'c': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; status_.clear(); dbg_.post(cmd::Continue{}); } break;
+      case 's': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; dbg_.post(cmd::StepInto{}); } break;
+      case 'n': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; dbg_.post(cmd::StepOver{}); } break;
+      case 'N': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; cmd::StepOver s; s.hw = true; dbg_.post(s); } break; // Shift+N: HW ブレイクで step-over（nh）
+      case 'c': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; status_.clear(); dbg_.post(cmd::Continue{}); } break;
       case 'r': runLine("reg"); break;
-      case 'a': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; status_.clear(); runLine("auto"); } break; // auto（call/syscall/ret の出入りで自動停止しながら継続）
+      case 'a': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; status_.clear(); runLine("auto"); } break; // auto（call/syscall/ret の出入りで自動停止しながら継続）
       case 'l': layout_ = (layout_ + 1) % 4; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break;
       case 'L': layout_ = (layout_ + 3) % 4; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break; // 逆回し
       case '1': case '2': case '3': case '4': // 数字で直接レイアウト選択（1〜4 = layout 0〜3）
@@ -312,12 +309,12 @@ private:
       case KeyUp:
         if (focus_ == Focus::Threads) threadSelMove(-1);
         else if (focus_ == Focus::Backtrace) { if (btTop_ > 0) btTop_--; } // backtrace を 1 行上へ
-        else { uint64_t base = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (base) { uint64_t p = dbg_.disasmBack(base, 1); cursor_ = p ? p : base; } } // cursor_==0（PC 追従）なら PC を起点に。上は disasmBack で 1 命令前へ
+        else if (dbg_.state() == RunState::Stopped) moveCursor(-1); // 逆アセ: カーソルを 1 命令上へ（必要なら表示が追従）
         break;
       case KeyDown:
         if (focus_ == Focus::Threads) threadSelMove(+1);
         else if (focus_ == Focus::Backtrace) btTop_++; // backtrace を 1 行下へ（上限は renderBacktrace でクランプ）
-        else { uint64_t base = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (base) cursor_ = dbg_.insnAfter(base); }
+        else if (dbg_.state() == RunState::Stopped) moveCursor(+1); // 逆アセ: カーソルを 1 命令下へ
         break;
       case 0x06: pageScroll(+1); break; // Ctrl+F: フォーカス枠を 1 ページ進める
       case 0x02: pageScroll(-1); break; // Ctrl+B: フォーカス枠を 1 ページ戻す
@@ -466,7 +463,7 @@ private:
     std::vector<Msg> notices; bool stopped = false;
     { std::lock_guard<std::mutex> lk(sink_.mu); fin.swap(sink_.finished); notices.swap(sink_.notices);
       stopped = sink_.justStopped; sink_.justStopped = false; }
-    if (stopped) { cursor_ = 0; status_.clear(); viewThread_ = 0; threadSel_ = 0; btTop_ = 0; focus_ = Focus::Disasm; term_.clearSelection(); term_.clearHover(); hoverStatus_.clear(); hoverRow_ = -1; refreshAnchor(); } // 新しい停止は停止スレッドへ・PC 追従・backtrace 先頭・選択/ホバー解除・anchor 再評価
+    if (stopped) { cursor_ = 0; dTop_ = 0; status_.clear(); viewThread_ = 0; threadSel_ = 0; btTop_ = 0; focus_ = Focus::Disasm; term_.clearSelection(); term_.clearHover(); hoverStatus_.clear(); hoverRow_ = -1; refreshAnchor(); } // 新しい停止は停止スレッドへ・PC 追従（先頭=カーソル=PC）・backtrace 先頭・選択/ホバー解除・anchor 再評価
     for (auto& m : notices) { std::string s = tr_.tr(m); if (!s.empty()) status_ = s; }
     for (auto& [req, res] : fin) {
       // 結果メッセージを状態行へ（＋アドレス記述）
@@ -507,7 +504,7 @@ private:
         if (auto lr = std::get_if<LinesResult>(&res.payload)) openOverlay(lr->title, lr->lines);
         break;
       case UiAction::GotoDisasm:
-        if (res.value) cursor_ = *res.value;
+        if (res.value) { cursor_ = *res.value; dTop_ = *res.value; } // ジャンプ: カーソルを表示先頭に
         break;
       case UiAction::ShowSymbol: {
         std::string w = (res.where && res.where->hasImage) ? formatDescribe(*res.where) : std::string();
@@ -612,7 +609,7 @@ private:
         break;
       }
       case UiAction::ShowDefaultLib: { std::string d = dbg_.defaultLib(); status_ = d.empty() ? tr_.tr(Msg::of(MsgId::UiDefaultLibAutoShort)) : tr_.tr(Msg::of(MsgId::UiDefaultLib).str("name", d)); break; }
-      case UiAction::FollowPc: cursor_ = 0; break; // PC へ追従
+      case UiAction::FollowPc: cursor_ = 0; dTop_ = 0; break; // PC へ追従（先頭=カーソル=PC）
       case UiAction::OpenProcessPicker:
         pick_ = Debugger::processes(); pickFilter_.clear(); pickSel_ = pickTop_ = 0; mode_ = Mode::Picker; break;
       case UiAction::OpenBreakpointEditor:
@@ -659,15 +656,78 @@ private:
     for (const auto& r : rs.regs) if (r.name == "rip" || r.name == "pc") return r.value;
     return 0;
   }
-  // 表示スレッドの PC（停止中）。cursor_=0 は「PC 追従」。
-  uint64_t viewTop() { return cursor_ ? cursor_ : threadPc(viewThread_); }
+  // 逆アセンブル表示の先頭アドレス（dTop_=0 は PC 追従＝PC を先頭）。v1 g_disasmFollow?pc:g_disasmTop。
+  uint64_t viewTop() { return dTop_ ? dTop_ : threadPc(viewThread_); }
+  // 選択カーソルのアドレス（cursor_=0 は PC 追従＝PC をカーソル）。
+  uint64_t cursorAddr() { return cursor_ ? cursor_ : threadPc(viewThread_); }
+
+  // --- v1 の逆アセンブル カーソル/スクロールモデル移植 ---
+  // 表示を 1 命令下へ送る（先頭 = 次命令。追従解除）。v1 moveDisasm(+1)。
+  void scrollDown1() { uint64_t t = viewTop(); uint64_t n = dbg_.insnAfter(t); if (n && n != t) dTop_ = n; }
+  // 表示を 1 命令上へ送る（先頭 = 直前命令。追従解除）。v1 moveDisasm(-1)（trail 無しで disasmBack 整列）。
+  void scrollUp1() { uint64_t t = viewTop(); uint64_t p = dbg_.disasmBack(t, 1); if (p && p != t) dTop_ = p; }
+  // top から height 行に実際に収まる最後の命令アドレス（見出し/ソース行も 1 行と数える）。v1 disasmLastVisible。
+  // エンジンの disassemble が maxRows で既に可視分だけ返すので、その最後の行のアドレスがそれ。
+  uint64_t disasmLastVisible(uint64_t top, int height) {
+    if (height <= 0) return 0;
+    DisasmOptions o; o.withSource = true; o.maxRows = height;
+    DisasmResult dr = dbg_.disassemble(top, height, o, viewThread_);
+    return dr.lines.empty() ? 0 : dr.lines.back().addr;
+  }
+  // top から前方デコードして base の直前の命令アドレスを返す（描画起点と一致＝▸ が必ず可視）。v1 prevInsnAddr。
+  uint64_t prevInsnFromTop(uint64_t top, uint64_t base) {
+    DisasmOptions o; o.withSource = false; o.maxRows = 0;
+    DisasmResult dr = dbg_.disassemble(top, std::max(2, disasmRows_ + 4), o, viewThread_);
+    uint64_t prev = 0;
+    for (const auto& l : dr.lines) { if (l.addr >= base) break; prev = l.addr; }
+    return prev;
+  }
+  // 選択カーソルが実際に描画される可視範囲に入るまで表示先頭を送る。見出し/ソース行で可視命令数が
+  // height より減っても ▸ を画面外に落とさない（v1 の「↓ 連打でカーソルを見失う」不具合対策）。v1 ensureCursorVisible。
+  void ensureCursorVisible() {
+    if (!cursor_) return; // 追従中（カーソル=PC）は常に可視
+    int h = std::max(1, disasmRows_);
+    for (int guard = 0; guard < h * 2 + 8; guard++) {
+      uint64_t top = viewTop();
+      if (cursor_ < top) { uint64_t before = top; scrollUp1(); if (viewTop() == before) break; continue; } // 上にはみ出し
+      uint64_t last = disasmLastVisible(top, h);
+      if (last == 0 || cursor_ <= last) break; // 可視範囲に収まった
+      uint64_t before = top; scrollDown1(); if (viewTop() == before) break; // 下にはみ出し
+    }
+  }
+  // 行全体へ下線を掛ける。内側の reset("\x1b[0m"。注釈の薄色終端など)の直後に下線を貼り直し、
+  // 行末まで下線が切れないようにする（注釈ありのカーソル行でも全体が下線になる）。
+  std::string underlineLine(const std::string& s) {
+    std::string out = "\x1b[4m"; size_t i = 0;
+    while (i < s.size()) {
+      if (s.compare(i, 4, "\x1b[0m") == 0) { out += "\x1b[0m\x1b[4m"; i += 4; }
+      else out += s[i++];
+    }
+    out += "\x1b[0m"; return out;
+  }
+  // 選択カーソルを 1 命令 上/下 へ。v1 moveCursor。
+  void moveCursor(int dir) {
+    uint64_t base = cursorAddr();
+    if (dir > 0) { // 下: 次命令（前方デコードで厳密）
+      uint64_t nx = dbg_.insnAfter(base);
+      if (!nx || nx == base) { if (!cursor_) cursor_ = base; return; } // 末尾: 選択だけ
+      cursor_ = nx; ensureCursorVisible(); return;
+    }
+    // 上: 表示先頭より下にいるなら直前命令へ（描画起点から辿るので ▸ は必ず可視）
+    uint64_t top = viewTop();
+    if (base > top) { uint64_t p = prevInsnFromTop(top, base); if (p) { cursor_ = p; ensureCursorVisible(); return; } }
+    // 表示先頭にいる（直前命令は画面外）: 表示を 1 命令上へ送り、新しい先頭を選択。
+    uint64_t beforeTop = top; scrollUp1();
+    if (viewTop() != beforeTop) { cursor_ = viewTop(); return; }
+    if (!cursor_) cursor_ = base; // これ以上上が無い → 現在位置を選択だけ
+  }
 
   // スレッド選択を dir 方向へ動かし、表示中スレッドを更新（逆アセ/reg/bt が追従）。
   void threadSelMove(int dir) {
     auto th = dbg_.threads(); int n = (int)th.size(); if (n == 0) return;
     threadSel_ = std::max(0, std::min(n - 1, threadSel_ + dir));
     viewThread_ = th[threadSel_].isStopThread ? 0 : th[threadSel_].id;
-    cursor_ = 0; btTop_ = 0; // 新スレッドは PC 追従・backtrace 先頭から
+    cursor_ = 0; dTop_ = 0; btTop_ = 0; // 新スレッドは PC 追従（先頭=カーソル=PC）・backtrace 先頭から
   }
 
   // Ctrl+F / Ctrl+B: フォーカス中の枠を 1 ページ（直近に描画した表示行数）進める／戻す。
@@ -676,12 +736,9 @@ private:
     if (dbg_.state() != RunState::Stopped) return;
     if (focus_ == Focus::Threads) { int p = std::max(1, threadRows_); for (int k = 0; k < p; k++) threadSelMove(dir); }
     else if (focus_ == Focus::Backtrace) { btTop_ += dir * std::max(1, btRows_); if (btTop_ < 0) btTop_ = 0; } // 上限は renderBacktrace でクランプ
-    else { // Disasm: カーソルを 1 画面分の命令だけ移動（cursor_==0 は PC 起点）
+    else { // Disasm: カーソルを 1 画面分の命令だけ上下へ（表示はカーソル追従）。v1 と同じく「カーソルを送る」操作。
       int p = std::max(1, disasmRows_);
-      uint64_t base = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (!base) return;
-      if (dir > 0) { for (int k = 0; k < p; k++) base = dbg_.insnAfter(base); }
-      else { uint64_t b = dbg_.disasmBack(base, p); if (b) base = b; }
-      cursor_ = base;
+      for (int k = 0; k < p; k++) moveCursor(dir);
     }
   }
 
@@ -775,8 +832,9 @@ private:
         std::string srcline = std::string("    \x1b[2m") + sb + "  " + txt + "\x1b[0m";
         if (key != lastSrc) { term_.putAt(0, top + y, ui::fitWidth(srcline, cols)); lastSrc = key; if (++y >= h) break; }
       }
+      bool isCursor = (cursor_ != 0 && l.addr == cursor_); // 選択カーソル行（PC 追従中 cursor_==0 は出さない）
       std::string mark = l.bp.kind != BpMark::None ? (l.bp.kind == BpMark::Soft ? "\x1b[31m●\x1b[0m" : "\x1b[33m◆\x1b[0m") : " ";
-      std::string cur = l.isPc ? "\x1b[1m▸\x1b[0m" : " ";
+      std::string cur = l.isPc ? "\x1b[1m▸\x1b[0m" : (isCursor ? "\x1b[1m▸\x1b[0m" : " "); // PC / カーソル行は ▸
       std::string ab = fmtAddrDisp(l.addr, dr.imageBase);
       std::string line = mark + cur + " " + ab + "  " + l.mnemonic + (l.opStr.empty() ? "" : (" " + l.opStr));
       // 飛び先シンボル／システムコールを行末に注釈（v1 と同じ "  ; " / "  ; → " 形式。注釈名も含む）。
@@ -791,6 +849,7 @@ private:
         }
       }
       if (l.syscall) line += "  \x1b[2m; \xe2\x86\x92 " + l.syscall->text() + "\x1b[0m"; // これから呼ぶシステムコール
+      if (isCursor && !l.isPc) line = underlineLine(line); // カーソル行（PC でない）は下線（内側の reset をまたいで下線を維持）
       term_.putAt(0, top + y, ui::fitWidth(line, cols));
       rowAddr_[top + y] = l.addr; // この画面行＝この命令（マウスクリック用）
       // Shift/Option クリックの対象: call/jmp で飛び先が解けていれば呼び出し先、無ければ行自身。
@@ -971,7 +1030,8 @@ private:
   std::string cmdline_, status_;
   int cmdCursor_ = 0; // コマンド入力のテキストカーソル位置（cmdline_ への挿入添字 0..len）
   std::vector<std::string> overlay_; int overlayTop_ = 0;
-  uint64_t cursor_ = 0; // 0 = PC 追従
+  uint64_t cursor_ = 0; // 逆アセンブル枠の選択カーソル（0 = PC 追従＝PC をカーソルとする）。b キーの対象。
+  uint64_t dTop_ = 0;   // 逆アセンブル表示の先頭アドレス（0 = PC 追従＝PC を先頭とする）。カーソルとは別（v1 g_disasmTop）。
   bool baseRel_ = false; // 逆アセンブルのアドレスをイメージ先頭相対で表示（:baseoff）
   std::string anchorExpr_; uint64_t anchorVal_ = 0; bool anchorValid_ = false; // :anchor（式±off 表示）
   bool autoFuncRel_ = true; // 既定 ON: TEXT の命令を関数相対 func+0xNN で表示（lldb <+N> 相当。:anchor off で解除）
