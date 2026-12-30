@@ -708,12 +708,12 @@ private:
       uint64_t before = top; scrollDown1(); if (viewTop() == before) break; // 下にはみ出し
     }
   }
-  // 行全体へ下線を掛ける。内側の reset("\x1b[0m"。注釈の薄色終端など)の直後に下線を貼り直し、
-  // 行末まで下線が切れないようにする（注釈ありのカーソル行でも全体が下線になる）。
-  std::string underlineLine(const std::string& s) {
-    std::string out = "\x1b[4m"; size_t i = 0;
+  // 行全体へ SGR 属性 attr（反転 \x1b[7m / 下線 \x1b[4m 等）を掛ける。内側の reset("\x1b[0m"。注釈の
+  // 薄色終端など)の直後に attr を貼り直し、行末まで属性が切れないようにする（注釈ありの行でも全体に掛かる）。
+  std::string wrapAttr(const std::string& s, const char* attr) {
+    std::string out = attr; size_t i = 0;
     while (i < s.size()) {
-      if (s.compare(i, 4, "\x1b[0m") == 0) { out += "\x1b[0m\x1b[4m"; i += 4; }
+      if (s.compare(i, 4, "\x1b[0m") == 0) { out += "\x1b[0m"; out += attr; i += 4; }
       else out += s[i++];
     }
     out += "\x1b[0m"; return out;
@@ -857,7 +857,7 @@ private:
       }
       bool isCursor = (cursor_ != 0 && l.addr == cursor_); // 選択カーソル行（PC 追従中 cursor_==0 は出さない）
       std::string mark = l.bp.kind != BpMark::None ? (l.bp.kind == BpMark::Soft ? "\x1b[31m●\x1b[0m" : "\x1b[33m◆\x1b[0m") : " ";
-      std::string cur = l.isPc ? "\x1b[1m▸\x1b[0m" : (isCursor ? "\x1b[1m▸\x1b[0m" : " "); // PC / カーソル行は ▸
+      std::string cur = isCursor ? "\x1b[1m▸\x1b[0m" : " "; // ▸ は選択カーソル行のみ（PC は行全体の反転バーで示す。v1 と同じ）
       std::string ab = fmtAddrDisp(l.addr, dr.imageBase);
       std::string line = mark + cur + " " + ab + "  " + l.mnemonic + (l.opStr.empty() ? "" : (" " + l.opStr));
       // 飛び先シンボル／システムコールを行末に注釈（v1 と同じ "  ; " / "  ; → " 形式。注釈名も含む）。
@@ -873,8 +873,11 @@ private:
       }
       if (l.syscall) line += "  \x1b[2m; \xe2\x86\x92 " + l.syscall->text() + "\x1b[0m"; // これから呼ぶシステムコール
       if (!l.callAnnotation.empty()) line += "  \x1b[2m; \xe2\x86\x92 " + l.callAnnotation + "\x1b[0m"; // これから呼ぶ既知関数/文字列引数（v1 相当）
-      if (isCursor && !l.isPc) line = underlineLine(line); // カーソル行（PC でない）は下線（内側の reset をまたいで下線を維持）
-      term_.putAt(0, top + y, ui::fitWidth(line, cols));
+      // v1 と同様、まず全幅へ整えてから属性を掛ける（行全体に広がる反転バー／下線になる）。
+      std::string out = ui::fitWidth(line, cols);
+      if (l.isPc) out = wrapAttr(out, "\x1b[7m");         // PC 行は行全体を反転（v1 の反転バー）
+      else if (isCursor) out = wrapAttr(out, "\x1b[4m");  // カーソル行（PC でない）は行全体に下線
+      term_.putAt(0, top + y, out);
       rowAddr_[top + y] = l.addr; // この画面行＝この命令（マウスクリック用）
       // Shift/Option クリックの対象: call/jmp で飛び先が解けていれば呼び出し先、無ければ行自身。
       if (l.target && l.target->resolved && l.target->addr) {
