@@ -27,6 +27,7 @@ struct Insn {
   uint8_t size = 0;
   std::string mnemonic;
   std::string opStr;
+  bool data = false;          // capstone が解釈できなかったバイト（.byte/.long 擬似行）。打ち切らず続行するための印。
   InsnKind kind = InsnKind::Other;
   bool hasCallTarget = false; // 直値 call/branch の飛び先が分かるか
   uint64_t callTarget = 0;
