@@ -758,6 +758,12 @@ private:
   // ---- 描画 ----
   void render() {
     int rows = term_.rows(), cols = term_.cols();
+    // ビュー種別（通常/オーバーレイ/ピッカ/編集/シンボル）が変わった瞬間に選択反転・ホバー下線を消す。
+    // 選択/ホバーは画面座標ベースなので、別画面（help 等）に切り替わると無関係な位置に重なって見える
+    // （flush が selActive_/hoverActive_ を内容に関係なく重ねるため）。遷移時だけ消せば、同一画面内の
+    // 選択（overlay 上のテキスト選択コピー等）はそのまま使える。
+    int vk = !overlay_.empty() ? 100 : (int)mode_;
+    if (vk != lastViewKind_) { term_.clearSelection(); term_.clearHover(); hoverStatus_.clear(); hoverRow_ = -1; selecting_ = false; lastViewKind_ = vk; }
     if (mode_ == Mode::Picker) { renderPicker(rows, cols); return; }
     if (mode_ == Mode::BpEdit) { renderBpEdit(rows, cols); return; }
     if (mode_ == Mode::Syms) { renderSyms(rows, cols); return; }
@@ -1043,6 +1049,7 @@ private:
   std::string cmdline_, status_;
   int cmdCursor_ = 0; // コマンド入力のテキストカーソル位置（cmdline_ への挿入添字 0..len）
   std::vector<std::string> overlay_; int overlayTop_ = 0;
+  int lastViewKind_ = -1; // 直近に描画したビュー種別（通常/overlay/picker/bpedit/syms）。遷移検出で選択/ホバーを消す。
   uint64_t cursor_ = 0; // 逆アセンブル枠の選択カーソル（0 = PC 追従＝PC をカーソルとする）。b キーの対象。
   uint64_t dTop_ = 0;   // 逆アセンブル表示の先頭アドレス（0 = PC 追従＝PC を先頭とする）。カーソルとは別（v1 g_disasmTop）。
   std::vector<uint64_t> dTrail_; // 下スクロールで通過した表示先頭の境界列（v1 g_disasmTrail）。上スクロールで pop し正確に逆再生する。
