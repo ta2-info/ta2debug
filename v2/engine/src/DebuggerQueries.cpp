@@ -216,6 +216,8 @@ DisasmResult Debugger::disassemble(uint64_t addr, int count, DisasmOptions o, Th
       SyscallCall sc;
       if (session_.syscallAtStop(sc)) line.syscall = sc;
     }
+    if (cur && viewingStop && in.kind == InsnKind::Call) // これから呼ぶ既知関数/文字列引数の注釈（v1 と同じく PC の call 行へ）
+      line.callAnnotation = session_.callAnnotationAtStop();
     // PC が間接 call/jmp（例 callq *%rax）なら、実行前でもレジスタ状況から飛び先が判る。
     if (cur && in.isBranch && in.indirect) {
       BranchTarget bt;

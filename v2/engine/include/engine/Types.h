@@ -162,6 +162,7 @@ struct DisasmLine {
   std::optional<SourceLoc> source;
   std::optional<BranchTarget> target;
   std::optional<SyscallCall> syscall;       // 停止スレッドの PC 行が syscall のとき
+  std::string callAnnotation;               // 停止スレッドの PC 行が call で、飛び先が既知関数/文字列引数のときの注釈（空=なし）
   std::string memo;                         // ユーザ注釈のメモ
 };
 struct DisasmResult {

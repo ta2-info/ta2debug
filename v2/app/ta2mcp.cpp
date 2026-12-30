@@ -425,6 +425,7 @@ J jDisasm(const DisasmResult& d) {
     if (ln.source) e.set("source", jSource(*ln.source));
     if (ln.target) { J t = J::object(); t.set("addr", J::string(hx(ln.target->addr))); if (!ln.target->symbol.empty()) t.set("symbol", J::string(ln.target->symbol)); if (ln.target->indirect) t.set("indirect", J::boolean(true)); if (!ln.target->resolved) t.set("resolved", J::boolean(false)); e.set("target", std::move(t)); }
     if (ln.syscall) e.set("syscall", jSyscall(*ln.syscall));
+    if (!ln.callAnnotation.empty()) e.set("callAnnotation", J::string(ln.callAnnotation));
     if (!ln.memo.empty()) e.set("memo", J::string(ln.memo));
     if (ln.bp.kind != BpMark::None) { J b = J::object(); b.set("id", J::integer(ln.bp.id)); b.set("enabled", J::boolean(ln.bp.enabled)); e.set("bp", std::move(b)); }
     lines.push(std::move(e));

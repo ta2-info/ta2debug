@@ -872,6 +872,7 @@ private:
         }
       }
       if (l.syscall) line += "  \x1b[2m; \xe2\x86\x92 " + l.syscall->text() + "\x1b[0m"; // これから呼ぶシステムコール
+      if (!l.callAnnotation.empty()) line += "  \x1b[2m; \xe2\x86\x92 " + l.callAnnotation + "\x1b[0m"; // これから呼ぶ既知関数/文字列引数（v1 相当）
       if (isCursor && !l.isPc) line = underlineLine(line); // カーソル行（PC でない）は下線（内側の reset をまたいで下線を維持）
       term_.putAt(0, top + y, ui::fitWidth(line, cols));
       rowAddr_[top + y] = l.addr; // この画面行＝この命令（マウスクリック用）
