@@ -664,8 +664,19 @@ private:
   // --- v1 の逆アセンブル カーソル/スクロールモデル移植 ---
   // 表示を 1 命令下へ送る（先頭 = 次命令。追従解除）。v1 moveDisasm(+1)。
   void scrollDown1() { uint64_t t = viewTop(); uint64_t n = dbg_.insnAfter(t); if (n && n != t) dTop_ = n; }
-  // 表示を 1 命令上へ送る（先頭 = 直前命令。追従解除）。v1 moveDisasm(-1)（trail 無しで disasmBack 整列）。
-  void scrollUp1() { uint64_t t = viewTop(); uint64_t p = dbg_.disasmBack(t, 1); if (p && p != t) dTop_ = p; }
+  // 命令の最小刻み（arm64=4 固定長 / x86=1）。上送りの保険で使う。arch は不変なので一度だけ引く。
+  int insnStep() { if (!insnStep_) insnStep_ = (dbg_.arch().name == "arm64") ? 4 : 1; return insnStep_; }
+  // 表示を 1 命令上へ送る（先頭 = 直前命令。追従解除）。動けたら true。v1 moveDisasm(-1)＋moveCursor の保険。
+  // disasmBack が同期できない（非コード境界・関数先頭付近など）ときは、上がまだ読めるなら最小刻みだけ
+  // 強制的に上へ送る（非コードでも ▸ が必ず動く＝「それ以上上に行けない」を防ぐ。v1 moveCursor の最後の保険）。
+  bool scrollUp1() {
+    uint64_t t = viewTop();
+    uint64_t p = dbg_.disasmBack(t, 1);
+    if (p && p != t) { dTop_ = p; return true; }
+    int step = insnStep();
+    if (t >= (uint64_t)step && dbg_.readMemory(t - step, 1).ok) { dTop_ = t - step; return true; }
+    return false; // メモリ先頭等、これ以上上が無い
+  }
   // top から height 行に実際に収まる最後の命令アドレス（見出し/ソース行も 1 行と数える）。v1 disasmLastVisible。
   // エンジンの disassemble が maxRows で既に可視分だけ返すので、その最後の行のアドレスがそれ。
   uint64_t disasmLastVisible(uint64_t top, int height) {
@@ -689,7 +700,7 @@ private:
     int h = std::max(1, disasmRows_);
     for (int guard = 0; guard < h * 2 + 8; guard++) {
       uint64_t top = viewTop();
-      if (cursor_ < top) { uint64_t before = top; scrollUp1(); if (viewTop() == before) break; continue; } // 上にはみ出し
+      if (cursor_ < top) { if (!scrollUp1()) break; continue; } // 上にはみ出し → 先頭を上へ（動けなければ打切り）
       uint64_t last = disasmLastVisible(top, h);
       if (last == 0 || cursor_ <= last) break; // 可視範囲に収まった
       uint64_t before = top; scrollDown1(); if (viewTop() == before) break; // 下にはみ出し
@@ -717,9 +728,9 @@ private:
     uint64_t top = viewTop();
     if (base > top) { uint64_t p = prevInsnFromTop(top, base); if (p) { cursor_ = p; ensureCursorVisible(); return; } }
     // 表示先頭にいる（直前命令は画面外）: 表示を 1 命令上へ送り、新しい先頭を選択。
-    uint64_t beforeTop = top; scrollUp1();
-    if (viewTop() != beforeTop) { cursor_ = viewTop(); return; }
-    if (!cursor_) cursor_ = base; // これ以上上が無い → 現在位置を選択だけ
+    // scrollUp1 は disasmBack 非同期時も最小刻みで強制上送りするので、非コード境界でも進める。
+    if (scrollUp1()) { cursor_ = viewTop(); return; }
+    if (!cursor_) cursor_ = base; // メモリ先頭等、本当にこれ以上上が無い → 現在位置を選択だけ
   }
 
   // スレッド選択を dir 方向へ動かし、表示中スレッドを更新（逆アセ/reg/bt が追従）。
@@ -1032,6 +1043,7 @@ private:
   std::vector<std::string> overlay_; int overlayTop_ = 0;
   uint64_t cursor_ = 0; // 逆アセンブル枠の選択カーソル（0 = PC 追従＝PC をカーソルとする）。b キーの対象。
   uint64_t dTop_ = 0;   // 逆アセンブル表示の先頭アドレス（0 = PC 追従＝PC を先頭とする）。カーソルとは別（v1 g_disasmTop）。
+  int insnStep_ = 0;    // 命令の最小刻み（arm64=4 / x86=1）。遅延取得でキャッシュ（0=未取得）。
   bool baseRel_ = false; // 逆アセンブルのアドレスをイメージ先頭相対で表示（:baseoff）
   std::string anchorExpr_; uint64_t anchorVal_ = 0; bool anchorValid_ = false; // :anchor（式±off 表示）
   bool autoFuncRel_ = true; // 既定 ON: TEXT の命令を関数相対 func+0xNN で表示（lldb <+N> 相当。:anchor off で解除）
