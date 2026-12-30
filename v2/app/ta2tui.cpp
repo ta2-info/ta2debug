@@ -213,7 +213,7 @@ private:
           if (mods & 8) { // Option: 式を評価してジャンプ
             uint64_t v = 0;
             if (dbg_.evalExpr(expr, v)) {
-              cursor_ = v; dTop_ = v; // ジャンプ: カーソルを表示先頭に（追従解除）
+              cursor_ = v; dTop_ = v; dTrail_.clear(); // ジャンプ: カーソルを表示先頭に（追従解除）
               std::string d = formatDescribe(dbg_.describe(v));
               status_ = tr_.tr(Msg::of(MsgId::UiMouseJump).str("where", d.empty() ? (expr + " = " + fmtHex(v)) : (expr + "  " + d)));
             } else status_ = tr_.tr(Msg::of(MsgId::UiMouseEvalFailed).str("expr", expr));
@@ -228,7 +228,7 @@ private:
       auto st = rowSymAddr_.find(row);
       uint64_t symAddr = (st != rowSymAddr_.end()) ? st->second : lineAddr; // 逆アセ call 行なら呼び出し先、他は行自身
       if (mods & 8) { // Option: ジャンプ（追従解除してそのアドレスへ）
-        cursor_ = symAddr; dTop_ = symAddr; // カーソルを表示先頭に
+        cursor_ = symAddr; dTop_ = symAddr; dTrail_.clear(); // カーソルを表示先頭に
         auto d = rowSymDesc_.find(row);
         std::string where = (d != rowSymDesc_.end() && !d->second.empty()) ? d->second : formatDescribe(dbg_.describe(symAddr));
         if (where.empty()) where = fmtHex(symAddr);
@@ -282,12 +282,12 @@ private:
       case ':': cmdMode_ = true; cmdline_.clear(); cmdCursor_ = 0; status_.clear(); break;
       case 'q': quit_ = true; break;
       // TUI では継続・ステップは単一キー（c/s/n はコマンド表で BatchOnly）。エンジンへ直接 post する。
-      case 's': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; dbg_.post(cmd::StepInto{}); } break;
-      case 'n': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; dbg_.post(cmd::StepOver{}); } break;
-      case 'N': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; cmd::StepOver s; s.hw = true; dbg_.post(s); } break; // Shift+N: HW ブレイクで step-over（nh）
-      case 'c': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; status_.clear(); dbg_.post(cmd::Continue{}); } break;
+      case 's': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; dTrail_.clear(); dbg_.post(cmd::StepInto{}); } break;
+      case 'n': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; dTrail_.clear(); dbg_.post(cmd::StepOver{}); } break;
+      case 'N': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; dTrail_.clear(); cmd::StepOver s; s.hw = true; dbg_.post(s); } break; // Shift+N: HW ブレイクで step-over（nh）
+      case 'c': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; dTrail_.clear(); status_.clear(); dbg_.post(cmd::Continue{}); } break;
       case 'r': runLine("reg"); break;
-      case 'a': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; status_.clear(); runLine("auto"); } break; // auto（call/syscall/ret の出入りで自動停止しながら継続）
+      case 'a': if (dbg_.state() == RunState::Stopped) { cursor_ = 0; dTop_ = 0; dTrail_.clear(); status_.clear(); runLine("auto"); } break; // auto（call/syscall/ret の出入りで自動停止しながら継続）
       case 'l': layout_ = (layout_ + 1) % 4; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break;
       case 'L': layout_ = (layout_ + 3) % 4; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break; // 逆回し
       case '1': case '2': case '3': case '4': // 数字で直接レイアウト選択（1〜4 = layout 0〜3）
@@ -463,7 +463,7 @@ private:
     std::vector<Msg> notices; bool stopped = false;
     { std::lock_guard<std::mutex> lk(sink_.mu); fin.swap(sink_.finished); notices.swap(sink_.notices);
       stopped = sink_.justStopped; sink_.justStopped = false; }
-    if (stopped) { cursor_ = 0; dTop_ = 0; status_.clear(); viewThread_ = 0; threadSel_ = 0; btTop_ = 0; focus_ = Focus::Disasm; term_.clearSelection(); term_.clearHover(); hoverStatus_.clear(); hoverRow_ = -1; refreshAnchor(); } // 新しい停止は停止スレッドへ・PC 追従（先頭=カーソル=PC）・backtrace 先頭・選択/ホバー解除・anchor 再評価
+    if (stopped) { cursor_ = 0; dTop_ = 0; dTrail_.clear(); status_.clear(); viewThread_ = 0; threadSel_ = 0; btTop_ = 0; focus_ = Focus::Disasm; term_.clearSelection(); term_.clearHover(); hoverStatus_.clear(); hoverRow_ = -1; refreshAnchor(); } // 新しい停止は停止スレッドへ・PC 追従（先頭=カーソル=PC）・backtrace 先頭・選択/ホバー解除・anchor 再評価
     for (auto& m : notices) { std::string s = tr_.tr(m); if (!s.empty()) status_ = s; }
     for (auto& [req, res] : fin) {
       // 結果メッセージを状態行へ（＋アドレス記述）
@@ -504,7 +504,7 @@ private:
         if (auto lr = std::get_if<LinesResult>(&res.payload)) openOverlay(lr->title, lr->lines);
         break;
       case UiAction::GotoDisasm:
-        if (res.value) { cursor_ = *res.value; dTop_ = *res.value; } // ジャンプ: カーソルを表示先頭に
+        if (res.value) { cursor_ = *res.value; dTop_ = *res.value; dTrail_.clear(); } // ジャンプ: カーソルを表示先頭に
         break;
       case UiAction::ShowSymbol: {
         std::string w = (res.where && res.where->hasImage) ? formatDescribe(*res.where) : std::string();
@@ -609,7 +609,7 @@ private:
         break;
       }
       case UiAction::ShowDefaultLib: { std::string d = dbg_.defaultLib(); status_ = d.empty() ? tr_.tr(Msg::of(MsgId::UiDefaultLibAutoShort)) : tr_.tr(Msg::of(MsgId::UiDefaultLib).str("name", d)); break; }
-      case UiAction::FollowPc: cursor_ = 0; dTop_ = 0; break; // PC へ追従（先頭=カーソル=PC）
+      case UiAction::FollowPc: cursor_ = 0; dTop_ = 0; dTrail_.clear(); break; // PC へ追従（先頭=カーソル=PC）
       case UiAction::OpenProcessPicker:
         pick_ = Debugger::processes(); pickFilter_.clear(); pickSel_ = pickTop_ = 0; mode_ = Mode::Picker; break;
       case UiAction::OpenBreakpointEditor:
@@ -663,7 +663,7 @@ private:
 
   // --- v1 の逆アセンブル カーソル/スクロールモデル移植 ---
   // 表示を 1 命令下へ送る（先頭 = 次命令。追従解除）。v1 moveDisasm(+1)。
-  void scrollDown1() { uint64_t t = viewTop(); uint64_t n = dbg_.insnAfter(t); if (n && n != t) dTop_ = n; }
+  void scrollDown1() { uint64_t t = viewTop(); uint64_t n = dbg_.insnAfter(t); if (n && n != t) { dTrail_.push_back(t); dTop_ = n; } } // 通過した先頭境界を記録
   // 命令の最小刻み（arm64=4 固定長 / x86=1）。上送りの保険で使う。arch は不変なので一度だけ引く。
   int insnStep() { if (!insnStep_) insnStep_ = (dbg_.arch().name == "arm64") ? 4 : 1; return insnStep_; }
   // 表示を 1 命令上へ送る（先頭 = 直前命令。追従解除）。動けたら true。v1 moveDisasm(-1)＋moveCursor の保険。
@@ -671,6 +671,8 @@ private:
   // 強制的に上へ送る（非コードでも ▸ が必ず動く＝「それ以上上に行けない」を防ぐ。v1 moveCursor の最後の保険）。
   bool scrollUp1() {
     uint64_t t = viewTop();
+    // まず trail（下スクロールで通過した境界）を逆再生＝描画と必ず一致し、後方再デコードの churn を出さない。
+    if (!dTrail_.empty()) { uint64_t p = dTrail_.back(); dTrail_.pop_back(); if (p != t) { dTop_ = p; return true; } }
     uint64_t p = dbg_.disasmBack(t, 1);
     if (p && p != t) { dTop_ = p; return true; }
     int step = insnStep();
@@ -738,7 +740,7 @@ private:
     auto th = dbg_.threads(); int n = (int)th.size(); if (n == 0) return;
     threadSel_ = std::max(0, std::min(n - 1, threadSel_ + dir));
     viewThread_ = th[threadSel_].isStopThread ? 0 : th[threadSel_].id;
-    cursor_ = 0; dTop_ = 0; btTop_ = 0; // 新スレッドは PC 追従（先頭=カーソル=PC）・backtrace 先頭から
+    cursor_ = 0; dTop_ = 0; dTrail_.clear(); btTop_ = 0; // 新スレッドは PC 追従（先頭=カーソル=PC）・backtrace 先頭から
   }
 
   // Ctrl+F / Ctrl+B: フォーカス中の枠を 1 ページ（直近に描画した表示行数）進める／戻す。
@@ -1043,6 +1045,7 @@ private:
   std::vector<std::string> overlay_; int overlayTop_ = 0;
   uint64_t cursor_ = 0; // 逆アセンブル枠の選択カーソル（0 = PC 追従＝PC をカーソルとする）。b キーの対象。
   uint64_t dTop_ = 0;   // 逆アセンブル表示の先頭アドレス（0 = PC 追従＝PC を先頭とする）。カーソルとは別（v1 g_disasmTop）。
+  std::vector<uint64_t> dTrail_; // 下スクロールで通過した表示先頭の境界列（v1 g_disasmTrail）。上スクロールで pop し正確に逆再生する。
   int insnStep_ = 0;    // 命令の最小刻み（arm64=4 / x86=1）。遅延取得でキャッシュ（0=未取得）。
   bool baseRel_ = false; // 逆アセンブルのアドレスをイメージ先頭相対で表示（:baseoff）
   std::string anchorExpr_; uint64_t anchorVal_ = 0; bool anchorValid_ = false; // :anchor（式±off 表示）
