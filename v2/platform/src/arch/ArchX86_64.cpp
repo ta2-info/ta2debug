@@ -364,6 +364,9 @@ public:
     return 2;
   }
   uint64_t functionAlignment() const override { return 16; }
+  bool isFrameTeardown(const std::string& m, const std::string& o) const override {
+    return m.rfind("pop", 0) == 0 && o.find("rbp") != std::string::npos;
+  }
 
   // --- v2 追加（設計書 §9.2） ---
   // (1) syscall 番号: rax の bit24-31 がクラス（SYSCALL_CLASS_MACH=1 / SYSCALL_CLASS_UNIX=2）、

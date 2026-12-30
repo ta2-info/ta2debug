@@ -39,6 +39,8 @@ std::string TextReport::stopReason(const StopInfo& si) const {
     s = tr_.tr(Msg::of(MsgId::UiAutoLimit).num("n", si.autoSteps));
   } else if (si.autoStop == AutoStop::Interrupted) {
     s = tr_.tr(Msg::of(MsgId::UiAutoInterrupted).num("n", si.autoSteps));
+  } else if (si.autoStop == AutoStop::Teardown) {
+    s = tr_.tr(Msg::of(MsgId::UiAutoTeardown).num("n", si.autoSteps));
   } else if (si.autoStop != AutoStop::None) {
     const char* k = si.autoStop == AutoStop::Call ? "call" : si.autoStop == AutoStop::Syscall ? "syscall" : "ret";
     s = tr_.tr(Msg::of(MsgId::UiAutoKind).str("kind", k).num("n", si.autoSteps));

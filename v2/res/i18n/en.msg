@@ -340,6 +340,7 @@ ui.crash_hint                  = ⚠ {reason}  — press c to let the target ter
 ui.auto.limit                  = auto -> stopped at limit ({n} instructions)
 ui.auto.interrupted            = auto -> interrupted ({n} instructions)
 ui.auto.kind                   = auto -> stopped at {kind} ({n} instructions)
+ui.auto.teardown               = auto -> stopped at function exit (no ret) ({n} instructions)
 ui.note_sep                    =  /
 ui.regs.title                  = Registers
 ui.enabled                     = enabled

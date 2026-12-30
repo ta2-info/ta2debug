@@ -213,6 +213,12 @@ public:
   // 関数先頭のアライメント境界（この倍数のアドレスだけを関数開始候補とみなす。誤検出抑制）。x86:16 / arm64:4。
   virtual uint64_t functionAlignment() const = 0;
 
+  // --- フレーム解体（エピローグ）判定: フレームポインタを復元する定型命令か ---
+  // auto 継続で「pop %rbp の次が ret でない＝末尾呼び出し等の関数脱出」を捕まえるのに使う。
+  //   x86_64: pop %rbp                  / arm64: ldp x29,x30,[sp...]
+  // AT&T/Intel 両記法で動くよう前方一致・部分一致で判定する（capstone 型を出さず文字列で受ける）。
+  virtual bool isFrameTeardown(const std::string& mnem, const std::string& ops) const = 0;
+
   // --- v2 追加: §9.2 の「Arch 抽象の外への漏れ」4 項目の受け口 ---
   // (1) syscall 番号レジスタの解釈（v1 は Session::syscallAtStop に両アーキの判定が混在）。
   //   x86: rax 上位バイトがクラス（1=Mach, 2=Unix）、下位 24bit が番号。

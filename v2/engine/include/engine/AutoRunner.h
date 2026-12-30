@@ -37,6 +37,11 @@ public:
   // 停止位置の命令種別（ブレイク命令バイトは元に戻して判定）。v1 kindAtPc。
   static InsnKind kindAtPc(TargetSession& session, uint64_t pc);
 
+  // pc の命令がフレーム解体（pop %rbp / ldp x29,x30,…）で、かつ「直後の命令が ret でない」なら true。
+  // 通常のエピローグ（pop %rbp ; retq）は ret 側で止まるので対象外。末尾呼び出し（pop %rbp ; jmp）など、
+  // ret を介さず関数を抜ける出口を auto（ret 対象時）で捕まえるのに使う。v1 frameTeardownTailAt。
+  static bool frameTeardownTailAt(TargetSession& session, uint64_t pc);
+
 private:
   unsigned mask_ = 0;
   long steps_ = 0;

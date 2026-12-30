@@ -96,7 +96,7 @@ struct ArchInfo {
 };
 
 enum class StopKind { Entry, Breakpoint, Watchpoint, Step, Interrupt, Exception, SyscallCatch, Auto, Unknown };
-enum class AutoStop { None, Call, Syscall, Return, Limit, Interrupted };
+enum class AutoStop { None, Call, Syscall, Return, Teardown, Limit, Interrupted };
 
 // 1 回の（公開される）停止。v1 の最下行メッセージは次の規則で組まれていた（表示側が再現する）:
 //   例外あり: "⚠ " + reason + "  — c で対象を通常終了…" ／ それ以外: reason と syscall の有無で

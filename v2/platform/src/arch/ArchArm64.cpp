@@ -266,6 +266,10 @@ public:
     return 1;
   }
   uint64_t functionAlignment() const override { return 4; } // arm64 は命令長 4
+  bool isFrameTeardown(const std::string& m, const std::string& o) const override {
+    auto has = [](const std::string& s, const char* k) { return s.find(k) != std::string::npos; };
+    return m == "ldp" && has(o, "x29") && has(o, "x30") && has(o, "sp");
+  }
 
   // --- v2 追加（設計書 §9.2） ---
   // (1) syscall 番号: x16 が負なら Mach トラップ（番号は絶対値）、非負なら BSD syscall

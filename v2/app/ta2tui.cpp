@@ -475,6 +475,17 @@ private:
       auto it = pending_.find(req);
       if (it != pending_.end()) { followup(it->second, res); pending_.erase(it); }
     }
+    // 停止理由を最下行へ（v1 の最下行メッセージ規則を再現）。auto 要約 / クラッシュ / syscall /
+    // call 注釈 / notes。あれば最優先で見せる（空なら直前のコマンド結果等を温存）。
+    if (stopped) { std::string sr = stopStatusLine(dbg_.stopInfo()); if (!sr.empty()) status_ = sr; }
+  }
+
+  // 停止理由の 1 行表示。stopReason（例外/auto/notes）に syscall・call 注釈を足す（v1 と同じ組み立て）。
+  std::string stopStatusLine(const StopInfo& si) {
+    std::string s = report_.stopReason(si);
+    if (si.syscall) { std::string sc = si.syscall->text(); s += (s.empty() ? "\xe2\x86\x92 syscall: " : "  \xe2\x86\x92 ") + sc; }
+    if (!si.callAnnotation.empty()) s += (s.empty() ? "\xe2\x86\x92 call: " : "  \xe2\x86\x92 ") + si.callAnnotation;
+    return s;
   }
 
   void followup(const UiAction& a, const CommandResult& res) {

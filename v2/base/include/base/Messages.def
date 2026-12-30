@@ -370,6 +370,7 @@ TA2_MSG(UiCrashHint,              "ui.crash_hint",                 "⚠ {reason}
 TA2_MSG(UiAutoLimit,              "ui.auto.limit",                 "auto → 上限 で停止（{n} 命令）")
 TA2_MSG(UiAutoInterrupted,        "ui.auto.interrupted",           "auto → 割り込みで停止（{n} 命令）")
 TA2_MSG(UiAutoKind,               "ui.auto.kind",                  "auto → {kind} で停止（{n} 命令）")
+TA2_MSG(UiAutoTeardown,           "ui.auto.teardown",              "auto → 関数脱出（ret を介さない）で停止（{n} 命令）")
 TA2_MSG(UiNoteSep,                "ui.note_sep",                   "  ／ ")
 
 // --- 一覧の見出し・空表示（TextReport） ---
