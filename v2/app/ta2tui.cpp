@@ -663,7 +663,7 @@ private:
 
   // --- v1 の逆アセンブル カーソル/スクロールモデル移植 ---
   // 表示を 1 命令下へ送る（先頭 = 次命令。追従解除）。v1 moveDisasm(+1)。
-  void scrollDown1() { uint64_t t = viewTop(); uint64_t n = dbg_.insnAfter(t); if (n && n != t) { dTrail_.push_back(t); dTop_ = n; } } // 通過した先頭境界を記録
+  bool scrollDown1() { uint64_t t = viewTop(); uint64_t n = dbg_.insnAfter(t); if (n && n != t) { dTrail_.push_back(t); dTop_ = n; return true; } return false; } // 通過した先頭境界を記録
   // 命令の最小刻み（arm64=4 固定長 / x86=1）。上送りの保険で使う。arch は不変なので一度だけ引く。
   int insnStep() { if (!insnStep_) insnStep_ = (dbg_.arch().name == "arm64") ? 4 : 1; return insnStep_; }
   // 表示を 1 命令上へ送る（先頭 = 直前命令。追従解除）。動けたら true。v1 moveDisasm(-1)＋moveCursor の保険。
@@ -749,9 +749,13 @@ private:
     if (dbg_.state() != RunState::Stopped) return;
     if (focus_ == Focus::Threads) { int p = std::max(1, threadRows_); for (int k = 0; k < p; k++) threadSelMove(dir); }
     else if (focus_ == Focus::Backtrace) { btTop_ += dir * std::max(1, btRows_); if (btTop_ < 0) btTop_ = 0; } // 上限は renderBacktrace でクランプ
-    else { // Disasm: カーソルを 1 画面分の命令だけ上下へ（表示はカーソル追従）。v1 と同じく「カーソルを送る」操作。
-      int p = std::max(1, disasmRows_);
-      for (int k = 0; k < p; k++) moveCursor(dir);
+    else { // Disasm: 1 ページぶん表示先頭を上下へ（カーソル＝表示先頭）。矢印スクロールと同じ scrollDown1/
+      // scrollUp1 を n 回呼ぶ＝下で通過した境界を trail に積み、上で pop して正確に逆再生する。これで
+      // Ctrl+F→Ctrl+B が厳密に戻る（F×2→B×2 で元のアドレス）。直接 disasmBack(n) は x86 の後方
+      // デコードが関数境界で 1 命令ズレて「戻らず上へ行き過ぎる」ため使わない。
+      int n = std::max(1, disasmRows_ - 1);
+      for (int i = 0; i < n; i++) { if (!(dir > 0 ? scrollDown1() : scrollUp1())) break; }
+      cursor_ = viewTop(); // カーソルを表示先頭に置く（小さい枠でも必ず見える）
     }
   }
 
