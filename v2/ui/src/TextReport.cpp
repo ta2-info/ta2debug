@@ -252,23 +252,28 @@ std::vector<std::string> TextReport::examine(const ExamineResult& ex) const {
   std::vector<std::string> out;
   switch (ex.kind) {
     case ExamineKind::Classic:
+      // v1 classicDump と同じ体裁: アドレス + 2 空白, 各バイト "%02x "、8 個目の後に空白 1、
+      // 読めないバイトは "** "（ASCII は '?'）、末尾 " |ascii|"。
       for (const auto& l : ex.lines) {
-        std::string s = hx12(l.addr) + " ";
+        std::string s = hx12(l.addr) + "  ";
         std::string asc;
-        for (size_t i = 0; i < l.bytes.size(); i++) {
-          bool ok = i < l.byteOk.size() && l.byteOk[i];
-          char hb[8]; if (ok) snprintf(hb, sizeof(hb), " %02x", l.bytes[i]); else snprintf(hb, sizeof(hb), " **");
-          s += hb;
-          uint8_t c = l.bytes[i];
-          asc += (ok && c >= 0x20 && c < 0x7f) ? (char)c : '.';
+        for (int j = 0; j < 16; j++) {
+          if (j < (int)l.bytes.size()) {
+            bool ok = j < (int)l.byteOk.size() && l.byteOk[j];
+            uint8_t c = l.bytes[j];
+            if (ok) { char hb[4]; snprintf(hb, sizeof(hb), "%02x ", c); s += hb; asc += (c >= 0x20 && c < 0x7f) ? (char)c : '.'; }
+            else { s += "** "; asc += '?'; }
+          } else s += "   ";
+          if (j == 7) s += " ";
         }
-        out.push_back(s + "  |" + asc + "|");
+        out.push_back(s + " |" + asc + "|");
       }
       break;
     case ExamineKind::Values:
+      // v1 と同じ: アドレス + 2 空白, 各値の後ろに 2 空白（末尾も）。読めない値は "**"。
       for (const auto& l : ex.lines) {
-        std::string s = hx12(l.addr) + " ";
-        for (const auto& v : l.values) s += "  " + (v.ok ? v.text : std::string("**"));
+        std::string s = hx12(l.addr) + "  ";
+        for (const auto& v : l.values) s += (v.ok ? v.text : std::string("**")) + "  ";
         out.push_back(s);
       }
       break;
@@ -277,7 +282,9 @@ std::vector<std::string> TextReport::examine(const ExamineResult& ex) const {
       break;
     case ExamineKind::Insns:
       for (const auto& l : ex.lines) {
-        std::string s = hx12(l.insn.address) + "  " + l.insn.mnemonic;
+        // v1 x/i と同じ: アドレス + 2 空白, ニーモニックを 7 桁左詰め + 1 空白 + オペランド。
+        char head[32]; snprintf(head, sizeof(head), "%-7s", l.insn.mnemonic.c_str());
+        std::string s = hx12(l.insn.address) + "  " + head;
         if (!l.insn.opStr.empty()) s += " " + l.insn.opStr;
         // 直値 call/jmp の飛び先にシンボルを併記（v1 x/i と同じ "  ; sym"。注釈名も含む）。
         if (l.insn.hasCallTarget) {
@@ -290,6 +297,24 @@ std::vector<std::string> TextReport::examine(const ExamineResult& ex) const {
   }
   if (out.empty()) out.push_back(tr_.tr(Msg::of(MsgId::UiExamineNone)));
   return out;
+}
+
+// v1 g_outputTitle 相当の見出し。アドレスは 0 詰めなし（v1 の "0x%llx"）。
+std::string TextReport::examineTitle(const ExamineResult& ex) const {
+  switch (ex.kind) {
+    case ExamineKind::Insns:
+      return tr_.tr(Msg::of(MsgId::UiExamineTitleDisasm).str("addr", hx(ex.addr)).num("count", ex.count));
+    case ExamineKind::Strings:
+      return tr_.tr(Msg::of(MsgId::UiExamineTitleStr).str("addr", hx(ex.addr)));
+    case ExamineKind::Classic:
+      return tr_.tr(Msg::of(MsgId::UiExamineTitleDump).str("addr", hx(ex.addr)).num("bytes", (int64_t)ex.count));
+    case ExamineKind::Values:
+    default: {
+      char sc = ex.size == 1 ? 'b' : ex.size == 2 ? 'h' : ex.size == 4 ? 'w' : 'g';
+      char spec[32]; snprintf(spec, sizeof(spec), "%d%c%c", ex.count, ex.fmt, sc);
+      return tr_.tr(Msg::of(MsgId::UiExamineTitleMem).str("addr", hx(ex.addr)).str("spec", spec));
+    }
+  }
 }
 
 std::vector<std::string> TextReport::commandList(const std::string& prefix, bool skipBatchOnly) const {

@@ -497,7 +497,7 @@ private:
       case UiAction::ShowExamine:
         if (auto ex = std::get_if<ExamineResult>(&res.payload)) {
           lastExAddr_ = ex->nextAddr; haveLastEx_ = true; // :x の継続位置を覚える
-          openOverlay("x", report_.examine(*ex));
+          openOverlay(report_.examineTitle(*ex), report_.examine(*ex));
         }
         break;
       case UiAction::ShowLines:
@@ -646,7 +646,7 @@ private:
     bool ok = spec.empty() ? dbg_.classicDump(lastExAddr_, 64, ex, err) : dbg_.examine(spec, lastExAddr_, ex, err);
     if (!ok) { status_ = tr_.tr(err); return; }
     lastExAddr_ = ex.nextAddr; lastExSpec_ = spec; haveLastEx_ = true;
-    openOverlay("x", report_.examine(ex));
+    openOverlay(report_.examineTitle(ex), report_.examine(ex));
   }
 
   // 表示中スレッドの PC。停止スレッドは stopInfo、別スレッドは rip/pc レジスタから。

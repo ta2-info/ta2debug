@@ -361,6 +361,10 @@ ui.ann.no_uuid_suffix          = (no UUID = cannot save)
 ui.ann.no_name                 = (no name)
 ui.ann.none                    = (no annotations)
 ui.examine.none                = (nothing to show)
+ui.examine.title.mem           = memory {addr}  /{spec}
+ui.examine.title.disasm        = disasm {addr} ({count} insns)
+ui.examine.title.str           = strings {addr}
+ui.examine.title.dump          = memory {addr} ({bytes} bytes)
 ui.help.title                  = {app} command list
 ui.help.keys_title             = — keys (single press) —
 ui.help.mouse_title            = — mouse (:mouse off to use the terminal's selection) —

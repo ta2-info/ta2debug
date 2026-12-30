@@ -132,7 +132,7 @@ private:
         if (!(res.where && res.where->hasImage)) emit1(tr_.tr(Msg::of(MsgId::UiSymNoneAt)));
         break;
       case UiAction::ShowExamine: {
-        if (auto ex = std::get_if<ExamineResult>(&res.payload)) { lastExAddr_ = ex->nextAddr; haveLastEx_ = true; emit(report_.examine(*ex)); }
+        if (auto ex = std::get_if<ExamineResult>(&res.payload)) { lastExAddr_ = ex->nextAddr; haveLastEx_ = true; emit1(report_.examineTitle(*ex)); emit(report_.examine(*ex)); }
         break;
       }
       case UiAction::ShowLines: {
@@ -216,7 +216,7 @@ private:
     bool ok = spec.empty() ? dbg_.classicDump(lastExAddr_, 64, ex, err) : dbg_.examine(spec, lastExAddr_, ex, err);
     if (!ok) { emit1(tr_.tr(err)); return; }
     lastExAddr_ = ex.nextAddr; lastExSpec_ = spec; haveLastEx_ = true;
-    emit(report_.examine(ex));
+    emit1(report_.examineTitle(ex)); emit(report_.examine(ex));
   }
 
   Debugger dbg_;
