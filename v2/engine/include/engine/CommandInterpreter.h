@@ -143,9 +143,14 @@ public:
   // execute() と違い refresh() を呼ばない（エンジンのロック保持中＝停止処理内から呼ばれるため）。
   ParsedCommand parseOnly(const std::string& line, FrontEndKind fe);
 
+  // :x（書式なし）の既定ダンプバイト数。TUI は画面高から算出して設定（v1 defaultDumpBytes 相当）。
+  // 未設定なら 64（バッチ互換）。n<=0 は 64 に丸める。
+  void setDefaultClassicBytes(int n) { defaultClassicBytes_ = n > 0 ? n : 64; }
+
 private:
   ParseResult dispatch(const std::string& raw, FrontEndKind fe, Command* capture, bool doRefresh);
   Debugger& dbg_;
+  int defaultClassicBytes_ = 64;
 };
 
 } // namespace engine

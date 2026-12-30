@@ -19,6 +19,7 @@ struct CommandContext {
   std::string cmd;   // 入力された綴り（別名・"x/4xg" の形のまま）
   std::string arg;   // 最初の空白より後ろ（v1 と同じく切り詰めない）
   FrontEndKind fe;
+  int defaultClassicBytes = 64; // :x の既定ダンプバイト数（TUI は画面高から算出・v1 defaultDumpBytes）
   Command* capture = nullptr; // 非 null なら posted() は post せず、ここへ Command を捕獲する（parseOnly）
 };
 
@@ -336,7 +337,7 @@ ParseResult hExamine(Ctx c) {
   cmd::Examine e;
   e.at = AddrSpec(toks[0]);
   e.spec = spec;
-  e.classicBytes = 64;
+  e.classicBytes = c.defaultClassicBytes;
   if (spec.empty() && toks.size() > 1) e.classicBytes = (int)parseNum(toks[1]);
   return posted(c, e, action(UiAction::ShowExamine));
 }
@@ -833,7 +834,7 @@ ParseResult CommandInterpreter::dispatch(const std::string& raw, FrontEndKind fe
   if ((spec->flags & CommandSpec::NeedsAttach) && !dbg_.attached()) {
     r = errorResult(MsgId::ErrNeedAttach);
   } else {
-    CommandContext ctx{dbg_, *spec, cmd, arg, fe, capture};
+    CommandContext ctx{dbg_, *spec, cmd, arg, fe, defaultClassicBytes_, capture};
     r = spec->handler(ctx);
   }
   r.spec = spec;

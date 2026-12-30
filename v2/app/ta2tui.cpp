@@ -443,7 +443,12 @@ private:
   }
 
   // ---- コマンド ----
+  // :x（書式なし）の既定ダンプバイト数。オーバレイの可視行数ぶん＝画面いっぱい（1 行 16 バイト）。
+  // v1 defaultDumpBytes（interactive）と同じ考え方。見出し 1 行＋フッタ 1 行を除く。
+  int classicDumpBytes() const { int h = std::max(1, term_.rows() - 3); return std::max(64, h * 16); }
+
   void runLine(const std::string& line) {
+    interp_.setDefaultClassicBytes(classicDumpBytes()); // 画面高に追従（:x 書式なしのダンプ量）
     ParseResult pr = interp_.execute(line, FrontEndKind::Tui);
     switch (pr.kind) {
       case ParseResult::Empty: break;
@@ -643,7 +648,7 @@ private:
     if (!haveLastEx_) { status_ = tr_.tr(Msg::of(MsgId::UiExamineNoPrev)); return; }
     std::string spec = override.empty() ? lastExSpec_ : override;
     ExamineResult ex; Msg err;
-    bool ok = spec.empty() ? dbg_.classicDump(lastExAddr_, 64, ex, err) : dbg_.examine(spec, lastExAddr_, ex, err);
+    bool ok = spec.empty() ? dbg_.classicDump(lastExAddr_, classicDumpBytes(), ex, err) : dbg_.examine(spec, lastExAddr_, ex, err);
     if (!ok) { status_ = tr_.tr(err); return; }
     lastExAddr_ = ex.nextAddr; lastExSpec_ = spec; haveLastEx_ = true;
     openOverlay(report_.examineTitle(ex), report_.examine(ex));
