@@ -429,6 +429,24 @@ private:
   void overlayKey(int c) {
     int avail = term_.rows() - 2;
     int maxTop = (int)overlay_.size() - avail; if (maxTop < 0) maxTop = 0;
+    // :x の数値/クラシックダンプ: 画面いっぱいで静的スクロール不可なので、矢印=1 行・
+    // Space/C-f=1 画面でアドレス自体を前後させて読み直す（v1 のアドレスナビと同じ）。
+    if (xNav_) {
+      switch (c) {
+        case KeyUp: case 'k':   xGoto(xCurAddr_ - (uint64_t)xRowBytes_);  return;
+        case KeyDown: case 'j': xGoto(xCurAddr_ + (uint64_t)xRowBytes_);  return;
+        case ' ': case 6 /*C-f*/: xGoto(xCurAddr_ + (uint64_t)xPageBytes_); return;
+        case 'b': case 2 /*C-b*/: xGoto(xCurAddr_ - (uint64_t)xPageBytes_); return;
+        case '\r': case '\n':   xGoto(xCurAddr_ + (uint64_t)xPageBytes_); return; // Enter=次の画面
+        default: break; // ESC/q/: は下の共通処理へ
+      }
+    } else if (xActive_ && (c == '\r' || c == '\n')) { // i/s は可変長→Enter で続き（nextAddr から）
+      ExamineResult ex; Msg err;
+      bool ok = lastExSpec_.empty() ? dbg_.classicDump(lastExAddr_, xPageBytes_, ex, err)
+                                    : dbg_.examine(lastExSpec_, lastExAddr_, ex, err);
+      if (ok) openExamineOverlay(ex);
+      return;
+    }
     switch (c) {
       case KeyEsc: case 'q': overlay_.clear(); overlayTop_ = 0; break;
       case KeyUp:   if (overlayTop_ > 0) overlayTop_--; break;
@@ -501,8 +519,7 @@ private:
         break;
       case UiAction::ShowExamine:
         if (auto ex = std::get_if<ExamineResult>(&res.payload)) {
-          lastExAddr_ = ex->nextAddr; haveLastEx_ = true; // :x の継続位置を覚える
-          openOverlay(report_.examineTitle(*ex), report_.examine(*ex));
+          openExamineOverlay(*ex); // 継続位置＋アドレスナビ寸法もここで控える
         }
         break;
       case UiAction::ShowLines:
@@ -630,6 +647,27 @@ private:
 
   void openOverlay(const std::string& title, std::vector<std::string> lines) {
     overlay_.clear(); overlay_.push_back(title); for (auto& l : lines) overlay_.push_back(l); overlayTop_ = 0;
+    xActive_ = false; xNav_ = false; // 既定は非 :x（:x は openExamineOverlay で立て直す）
+  }
+
+  // :x の結果をオーバレイへ。アドレスナビ用の寸法（行/画面バイト数）も控える（v1 g_x* 相当）。
+  void openExamineOverlay(const ExamineResult& ex) {
+    openOverlay(report_.examineTitle(ex), report_.examine(ex));
+    xActive_ = true;
+    xNav_ = (ex.kind == ExamineKind::Values || ex.kind == ExamineKind::Classic); // i/s は可変長→Enter で続き
+    xCurAddr_ = ex.addr;
+    xPageBytes_ = std::max(1, (int)(ex.nextAddr - ex.addr));
+    xRowBytes_ = (ex.lines.size() >= 2) ? std::max(1, (int)(ex.lines[1].addr - ex.lines[0].addr)) : xPageBytes_;
+    lastExAddr_ = ex.nextAddr; haveLastEx_ = true;
+  }
+
+  // 指定アドレスから現在の書式で読み直してオーバレイを更新（アドレスナビ）。読めない所は "**"（止めない）。
+  void xGoto(uint64_t addr) {
+    ExamineResult ex; Msg err;
+    bool ok = lastExSpec_.empty() ? dbg_.classicDump(addr, xPageBytes_, ex, err)
+                                  : dbg_.examine(lastExSpec_, addr, ex, err);
+    if (!ok) { status_ = tr_.tr(err); return; }
+    openExamineOverlay(ex);
   }
 
   // "x/8xb 式" / "x /8xb 式" から書式 "8xb" を取り出す（hExamine と同じ規則）。無ければ空。
@@ -650,8 +688,8 @@ private:
     ExamineResult ex; Msg err;
     bool ok = spec.empty() ? dbg_.classicDump(lastExAddr_, classicDumpBytes(), ex, err) : dbg_.examine(spec, lastExAddr_, ex, err);
     if (!ok) { status_ = tr_.tr(err); return; }
-    lastExAddr_ = ex.nextAddr; lastExSpec_ = spec; haveLastEx_ = true;
-    openOverlay(report_.examineTitle(ex), report_.examine(ex));
+    lastExSpec_ = spec;
+    openExamineOverlay(ex); // 継続位置＋アドレスナビ寸法もここで控える
   }
 
   // 表示中スレッドの PC。停止スレッドは stopInfo、別スレッドは rip/pc レジスタから。
@@ -1075,6 +1113,13 @@ private:
 
   // :x（式なし）の継続位置。継続を持つのは L3（CommandInterpreter.cpp hExamine 参照）。
   std::string lastExSpec_; uint64_t lastExAddr_ = 0; bool haveLastEx_ = false;
+  // :x オーバレイのアドレスナビ（v1 g_xActive / g_xNavByAddr）。画面いっぱいだと静的バッファは
+  // スクロールできないので、矢印/ページでアドレス自体を動かして読み直す。
+  bool xActive_ = false;      // 表示中オーバレイが :x の結果（Enter で続き）
+  bool xNav_ = false;         // 数値/クラシックダンプ（矢印=1 行・ページ=1 画面でアドレス移動）
+  uint64_t xCurAddr_ = 0;     // 現在表示している先頭アドレス
+  int xRowBytes_ = 16;        // 1 行ぶんのバイト数
+  int xPageBytes_ = 64;       // 1 画面ぶんのバイト数
   // プロセスピッカ（:attach 無引数）
   std::vector<ProcessInfo> pick_; std::string pickFilter_; int pickSel_ = 0, pickTop_ = 0, pickHScroll_ = 0;
   // ブレイク編集（:be）
