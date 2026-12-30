@@ -279,6 +279,11 @@ std::vector<std::string> TextReport::examine(const ExamineResult& ex) const {
       for (const auto& l : ex.lines) {
         std::string s = hx12(l.insn.address) + "  " + l.insn.mnemonic;
         if (!l.insn.opStr.empty()) s += " " + l.insn.opStr;
+        // 直値 call/jmp の飛び先にシンボルを併記（v1 x/i と同じ "  ; sym"。注釈名も含む）。
+        if (l.insn.hasCallTarget) {
+          std::string t = formatSymbolName(dbg_.describe(l.insn.callTarget));
+          if (!t.empty()) s += "  ; " + t;
+        }
         out.push_back(s);
       }
       break;
