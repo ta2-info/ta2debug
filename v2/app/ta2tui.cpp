@@ -538,8 +538,9 @@ private:
     if (autoFuncRel_) { // 自動: その命令が属する関数相対（シンボルが引ける＝TEXT のコードのみ）
       SymbolRef sr = dbg_.describe(a);
       if (sr.hasSymbol && !sr.symbol.empty()) {
-        if (sr.symbolOffset) snprintf(b, sizeof(b), "%s+0x%llx", sr.symbol.c_str(), (unsigned long long)sr.symbolOffset);
-        else                 snprintf(b, sizeof(b), "%s", sr.symbol.c_str());
+        // 一覧の桁揃えのため、オフセットは +0（関数先頭）も含め常に 0 詰め 4 桁で出す
+        // （例 func+0x0000 / func+0x0014）。call 先注釈（target.symbol）はこの経路を通らない。
+        snprintf(b, sizeof(b), "%s+0x%04llx", sr.symbol.c_str(), (unsigned long long)sr.symbolOffset);
         return b;
       }
     }
