@@ -160,6 +160,9 @@ public:
   // :map: libc++ std::map/std::set の __tree を走査してノード/値をダンプした行を返す。title に見出し。
   std::vector<std::string> mapWalk(uint64_t treeAddr, const std::string& spec, uint64_t valoff,
                                    long wantNodes, long derefBytes, std::string& title);
+  // libc++ std::vector の先頭 3 ポインタ begin/end/cap を読んで妥当性検証。成功で true。
+  // :vec のダンプ経路（:x へ委譲）と型付き列挙（cxxVector）の両方が使う。
+  bool vectorRange(uint64_t addr, uint64_t& begin, uint64_t& end, uint64_t& cap, std::string& err);
   // :vec: libc++ std::vector（先頭 3 ポインタ begin/end/cap）の内容。spec 空＝[begin,end) の hex＋ASCII
   // ダンプ（vector<uint8_t>/バイナリ）、spec あり＝単位(b/h/w/g)を要素サイズとして型付き列挙（件数は自動）。
   // count>0 で表示上限、derefBytes>0 かつ要素が 8B ポインタならその指す先も注記。読めなければ空で err。

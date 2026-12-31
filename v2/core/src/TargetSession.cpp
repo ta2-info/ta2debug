@@ -965,24 +965,31 @@ std::vector<std::string> TargetSession::cxxString(uint64_t addr, bool asBytes, s
 }
 
 // ===== :vec（libc++ std::vector。先頭 3 ポインタ begin/end/cap から内容を表示） =====
+bool TargetSession::vectorRange(uint64_t addr, uint64_t& begin, uint64_t& end, uint64_t& cap, std::string& err) {
+  uint8_t raw[24] = {0}; size_t got = 0;
+  if (!target_.readMemory(addr, raw, sizeof(raw), &got) || got < sizeof(raw)) {
+    err = "std::vector(24 バイト)を読めません"; return false;
+  }
+  auto rd64 = [&](int off) { uint64_t v = 0; for (int i = 0; i < 8; i++) v |= (uint64_t)raw[off + i] << (8 * i); return v; };
+  begin = rd64(0); end = rd64(8); cap = rd64(16);
+  const uint64_t kMaxBytes = 1ull << 30;
+  // 妥当性: begin<=end<=cap かつ長さが常識的。
+  if (!(begin <= end && end <= cap) || (end - begin) > kMaxBytes) {
+    char w[176]; snprintf(w, sizeof(w), "0x%llx は std::vector として解釈できません（begin 0x%llx end 0x%llx cap 0x%llx。別型/未初期化/別 ABI?）",
+                          (unsigned long long)addr, (unsigned long long)begin, (unsigned long long)end, (unsigned long long)cap);
+    err = w; return false;
+  }
+  return true;
+}
+
 std::vector<std::string> TargetSession::cxxVector(uint64_t addr, const std::string& spec, long count,
                                                   long derefBytes, std::string& err) {
   std::vector<std::string> out;
   if (derefBytes < 0) derefBytes = 0; if (derefBytes > 4096) derefBytes = 4096;
-  uint8_t raw[24] = {0}; size_t got = 0;
-  if (!target_.readMemory(addr, raw, sizeof(raw), &got) || got < sizeof(raw)) {
-    err = "std::vector(24 バイト)を読めません"; return out;
-  }
-  auto rd64 = [&](int off) { uint64_t v = 0; for (int i = 0; i < 8; i++) v |= (uint64_t)raw[off + i] << (8 * i); return v; };
-  const uint64_t begin = rd64(0), end = rd64(8), cap = rd64(16);
-  const uint64_t kMaxBytes = 1ull << 30;
-  // 妥当性: begin<=end<=cap かつ長さが常識的。満たさなければ解釈不能として 3 ワードを見せる。
-  if (!(begin <= end && end <= cap) || (end - begin) > kMaxBytes) {
-    char h[96]; snprintf(h, sizeof(h), "0x%llx は std::vector として解釈できません（別型/未初期化/別 ABI?）", (unsigned long long)addr);
-    out.push_back(h);
-    char w[120]; snprintf(w, sizeof(w), "  begin 0x%llx  end 0x%llx  cap 0x%llx",
-                          (unsigned long long)begin, (unsigned long long)end, (unsigned long long)cap);
-    out.push_back(w);
+  uint64_t begin = 0, end = 0, cap = 0;
+  if (!vectorRange(addr, begin, end, cap, err)) {
+    // 解釈できない場合も 3 ワードを見せる（従来どおり空は返さず説明する）。
+    out.push_back(err); err.clear();
     return out;
   }
   const uint64_t byteLen = end - begin, capBytes = cap - begin;

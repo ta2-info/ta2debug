@@ -794,9 +794,28 @@ void Debugger::exec(RequestId id, cmd::MapWalk& c) {
 
 void Debugger::exec(RequestId id, cmd::VecDump& c) {
   if (!session_.isAttached()) { finishErr(id, Msg::of(MsgId::ErrNeedAttach)); return; }
-  std::string spec = c.spec; long count = c.count; long deref = c.derefBytes;
-  evalThen(id, c.at, [this, id, spec, count, deref](bool ok, uint64_t addr, const Msg& eerr) {
+  std::string spec = c.spec; long count = c.count; long deref = c.derefBytes; bool dump = c.dump;
+  evalThen(id, c.at, [this, id, spec, count, deref, dump](bool ok, uint64_t addr, const Msg& eerr) {
     if (!ok) { finishErr(id, exprError(eerr)); return; }
+    if (dump) {
+      // ダンプ経路: vector の [begin,end) を :x と同じクラシックダンプ（ExamineResult）で見せる。
+      uint64_t begin = 0, end = 0, cap = 0; std::string err;
+      if (!session_.vectorRange(addr, begin, end, cap, err)) { finishErr(id, Msg::of(MsgId::ErrDetail).str("detail", err)); return; }
+      uint64_t byteLen = end - begin;
+      // 表示バイト数: count 指定があればそれ、無ければ size ぶん（安全に 64KiB で上限）。
+      long bytes = (count > 0) ? count : (long)byteLen;
+      if (bytes > (1 << 16)) bytes = 1 << 16;
+      if (bytes <= 0) { finishOk(id, Msg::of(MsgId::VecEmpty).hex("addr", addr)); return; } // 空ベクタ
+      MemoryExaminer ex(session_.target(), session_.breaks(), intel_.load());
+      ExamineResult res; Msg derr;
+      if (!ex.classicDump(begin, (int)bytes, res, derr)) { finishErr(id, derr); return; }
+      CommandResult r; r.ok = true; r.value = begin;
+      r.message = Msg::of(MsgId::VecDumpInfo).hex("addr", addr).num("size", (int64_t)byteLen).num("cap", (int64_t)(cap - begin)).hex("data", begin);
+      r.payload = std::move(res);
+      finish(id, std::move(r));
+      return;
+    }
+    // 型付き列挙経路（単位付き書式）: 要素を列挙（LinesResult）。
     std::string err;
     std::vector<std::string> lines = session_.cxxVector(addr, spec, count, deref, err);
     if (lines.empty()) { finishErr(id, Msg::of(MsgId::ErrDetail).str("detail", err)); return; }

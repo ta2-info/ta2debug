@@ -548,7 +548,7 @@ ParseResult hMap(Ctx c) {
 
 ParseResult hVec(Ctx c) {
   cmd::VecDump v;
-  // "vec/wd ..." でも "vec /wd ..." でも可（hMap と同じ扱い）。書式部は要素表示用（空＝hex ダンプ）。
+  // "vec/wd ..." でも "vec /wd ..." でも可（hMap と同じ扱い）。
   std::string spec; if (c.cmd.size() > 3) spec = c.cmd.substr(3); // "vec/..." 形式
   auto toks = splitWords(c.arg);
   if (spec.empty() && !toks.empty() && !toks[0].empty() && toks[0][0] == '/') { spec = toks[0].substr(1); toks.erase(toks.begin()); }
@@ -557,7 +557,10 @@ ParseResult hVec(Ctx c) {
   v.at = AddrSpec(toks[0]);
   if (toks.size() > 1 && toks[1] != "-" && toks[1] != "*") v.count = (long)parseNum(toks[1]);
   if (toks.size() > 2) { long d = (long)parseNum(toks[2]); if (d < 0) d = 0; if (d > 4096) d = 4096; v.derefBytes = d; }
-  return posted(c, v, showLines());
+  // ダンプ経路の判定: 書式に単位(b/h/w/g)が無ければ（空 or /x 等）[begin,end) を :x と同じクラシック
+  // ダンプ（ExamineResult）で見せる。単位付き（/wd /fg /xg 等）は要素サイズ付きの型付き列挙（LinesResult）。
+  v.dump = spec.find_first_of("bhwg") == std::string::npos;
+  return v.dump ? posted(c, v, action(UiAction::ShowExamine)) : posted(c, v, showLines());
 }
 
 // ---- syscall ----
@@ -664,7 +667,7 @@ std::vector<CommandSpec> buildTable() {
     {"what",    {"whatis", "w?"}, {"what", "whatis"}, G::Inspect, "<expr>",             MsgId::UsageWhat, MsgId::HelpWhat, A | T, hWhat},
     {"str",     {},          {"str", "str/x"},      G::Inspect, "[/x] <expr>",           MsgId::UsageStr, MsgId::HelpStr, A | T | X, hStr},
     {"map",     {},          {"map"},               G::Inspect, "[/fmt] <tree-expr> [valoff] [count] [deref-bytes]", MsgId::UsageMap, MsgId::HelpMap, A | T | X, hMap},
-    {"vec",     {},          {"vec"},               G::Inspect, "[/fmt] <expr> [count] [deref-bytes]", MsgId::UsageVec, MsgId::HelpVec, A | T | X, hVec},
+    {"vec",     {},          {"vec", "vec/x"},      G::Inspect, "[/fmt] <expr> [count] [deref-bytes]", MsgId::UsageVec, MsgId::HelpVec, A | T | X, hVec},
     {"uselib",  {},          {"uselib"},            G::Inspect, "[name|-]",             N, MsgId::HelpUselib, T, hUselib},
     {"where",   {"backtrace", "frames"},        {}, G::Inspect, "",                     N, MsgId::HelpWhere, S | U, hWhere},
     // --- 書き換え ---

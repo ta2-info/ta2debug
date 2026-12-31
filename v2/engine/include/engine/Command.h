@@ -74,9 +74,12 @@ struct WhatIs { AddrSpec at; };
 struct StrDump { AddrSpec at; bool hex = false; };
 // :map[/書式] <tree式> [値オフセット] [件数] [ポインタ先バイト数]。libc++ std::map/std::set の __tree 走査（結果は LinesResult）。
 struct MapWalk { AddrSpec at; std::string spec; uint64_t valoff = 0x20; long nodes = -1; long derefBytes = 0; };
-// :vec[/書式] <式> [件数] [ポインタ先バイト数]。libc++ std::vector（先頭3ポインタ begin/end/cap）の内容表示（結果は LinesResult）。
-// spec 空＝[begin,end) を hex＋ASCII ダンプ（vector<uint8_t>/バイナリ用）。spec あり＝単位(b/h/w/g)を要素サイズとして型付き列挙。
-struct VecDump { AddrSpec at; std::string spec; long count = -1; long derefBytes = 0; };
+// :vec[/書式] <式> [件数] [ポインタ先バイト数]。libc++ std::vector（先頭3ポインタ begin/end/cap）の内容表示。
+// dump=true（無書式 / 単位なし書式＝例 /x）: [begin,end) を :x と同じクラシックダンプ（ExamineResult / ShowExamine）。
+//   count は表示バイト数（省略時は size ぶん）。vector<uint8_t> 等バイナリ向け。
+// dump=false（単位付き書式＝/wd /fg /xg 等）: 単位(b/h/w/g)を要素サイズとして型付き列挙（LinesResult）。
+//   count は表示要素数、derefBytes>0 かつ要素が 8B ポインタならその指す先も注記。
+struct VecDump { AddrSpec at; std::string spec; long count = -1; long derefBytes = 0; bool dump = false; };
 // :fnsize [式]。関数サイズ推定（結果は LinesResult）。式省略時は停止 PC（$pc）。
 struct FuncSize { AddrSpec at; };
 
