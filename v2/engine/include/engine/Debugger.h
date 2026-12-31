@@ -214,6 +214,7 @@ private:
   void exec(RequestId id, cmd::WhatIs& c);
   void exec(RequestId id, cmd::StrDump& c);
   void exec(RequestId id, cmd::MapWalk& c);
+  void exec(RequestId id, cmd::VecDump& c);
   void exec(RequestId id, cmd::FuncSize& c);
 
   EngineOptions opts_;

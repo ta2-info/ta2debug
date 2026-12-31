@@ -160,6 +160,11 @@ public:
   // :map: libc++ std::map/std::set の __tree を走査してノード/値をダンプした行を返す。title に見出し。
   std::vector<std::string> mapWalk(uint64_t treeAddr, const std::string& spec, uint64_t valoff,
                                    long wantNodes, long derefBytes, std::string& title);
+  // :vec: libc++ std::vector（先頭 3 ポインタ begin/end/cap）の内容。spec 空＝[begin,end) の hex＋ASCII
+  // ダンプ（vector<uint8_t>/バイナリ）、spec あり＝単位(b/h/w/g)を要素サイズとして型付き列挙（件数は自動）。
+  // count>0 で表示上限、derefBytes>0 かつ要素が 8B ポインタならその指す先も注記。読めなければ空で err。
+  std::vector<std::string> cxxVector(uint64_t addr, const std::string& spec, long count,
+                                     long derefBytes, std::string& err);
 
   // :fnsize: 関数サイズ推定の結果。start/end は実行時アドレス。size = end - start。
   struct FuncExtent {

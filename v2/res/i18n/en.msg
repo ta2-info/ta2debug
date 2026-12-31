@@ -295,10 +295,12 @@ help.cmd.types                 = list type names (needs -g/dSYM; filter is subst
 help.cmd.what                  = classify an address (segment/stack/heap/vtable/string/pointee)
 help.cmd.str                   = decode a libc++ std::string (SSO) and show its contents
 help.cmd.map                   = walk a libc++ std::map/std::set
+help.cmd.vec                   = show a libc++ std::vector (no fmt = hex dump; with fmt = typed elements)
 usage.struct                   = usage: struct <type>,<expr>  (e.g. struct Point,$rsp; :types lists type names)
 usage.what                     = usage: what <expr>  (e.g. what $rsp / what 0x100003f8e)
 usage.str                      = usage: str[/x] <expr>  (e.g. str $rdi; /x = byte (hex) dump; libc++ std::string)
 usage.map                      = usage: map[/fmt] <tree-expr> [valoff=0x20] [count|-] [deref-bytes]
+usage.vec                      = usage: vec[/fmt] <expr> [count] [deref-bytes]  (no fmt = hex dump of [begin,end), e.g. vec v; fmt gives element size, e.g. vec/wd v = int / vec/fg v = double / vec/xg v 0 24 = ptr -> 24B)
 help.cmd.uselib                = show / set / clear the default library searched first when an expression omits the library name
 help.cmd.where                 = backtrace
 help.cmd.setmem                = write bytes (HEX) (e.g. $rsp,9090CC)

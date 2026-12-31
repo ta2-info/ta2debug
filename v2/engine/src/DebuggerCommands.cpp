@@ -792,6 +792,21 @@ void Debugger::exec(RequestId id, cmd::MapWalk& c) {
   });
 }
 
+void Debugger::exec(RequestId id, cmd::VecDump& c) {
+  if (!session_.isAttached()) { finishErr(id, Msg::of(MsgId::ErrNeedAttach)); return; }
+  std::string spec = c.spec; long count = c.count; long deref = c.derefBytes;
+  evalThen(id, c.at, [this, id, spec, count, deref](bool ok, uint64_t addr, const Msg& eerr) {
+    if (!ok) { finishErr(id, exprError(eerr)); return; }
+    std::string err;
+    std::vector<std::string> lines = session_.cxxVector(addr, spec, count, deref, err);
+    if (lines.empty()) { finishErr(id, Msg::of(MsgId::ErrDetail).str("detail", err)); return; }
+    CommandResult r; r.ok = true; r.value = addr;
+    LinesResult lr; lr.title = lines.front(); lr.lines.assign(lines.begin() + 1, lines.end());
+    r.payload = std::move(lr);
+    finish(id, std::move(r));
+  });
+}
+
 void Debugger::exec(RequestId id, cmd::FuncSize& c) {
   if (!session_.isAttached()) { finishErr(id, Msg::of(MsgId::ErrNeedAttach)); return; }
   if (!stoppedLocked()) { finishErr(id, Msg::of(MsgId::ErrNotStopped)); return; }

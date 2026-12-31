@@ -964,6 +964,114 @@ std::vector<std::string> TargetSession::cxxString(uint64_t addr, bool asBytes, s
   return out;
 }
 
+// ===== :vec（libc++ std::vector。先頭 3 ポインタ begin/end/cap から内容を表示） =====
+std::vector<std::string> TargetSession::cxxVector(uint64_t addr, const std::string& spec, long count,
+                                                  long derefBytes, std::string& err) {
+  std::vector<std::string> out;
+  if (derefBytes < 0) derefBytes = 0; if (derefBytes > 4096) derefBytes = 4096;
+  uint8_t raw[24] = {0}; size_t got = 0;
+  if (!target_.readMemory(addr, raw, sizeof(raw), &got) || got < sizeof(raw)) {
+    err = "std::vector(24 バイト)を読めません"; return out;
+  }
+  auto rd64 = [&](int off) { uint64_t v = 0; for (int i = 0; i < 8; i++) v |= (uint64_t)raw[off + i] << (8 * i); return v; };
+  const uint64_t begin = rd64(0), end = rd64(8), cap = rd64(16);
+  const uint64_t kMaxBytes = 1ull << 30;
+  // 妥当性: begin<=end<=cap かつ長さが常識的。満たさなければ解釈不能として 3 ワードを見せる。
+  if (!(begin <= end && end <= cap) || (end - begin) > kMaxBytes) {
+    char h[96]; snprintf(h, sizeof(h), "0x%llx は std::vector として解釈できません（別型/未初期化/別 ABI?）", (unsigned long long)addr);
+    out.push_back(h);
+    char w[120]; snprintf(w, sizeof(w), "  begin 0x%llx  end 0x%llx  cap 0x%llx",
+                          (unsigned long long)begin, (unsigned long long)end, (unsigned long long)cap);
+    out.push_back(w);
+    return out;
+  }
+  const uint64_t byteLen = end - begin, capBytes = cap - begin;
+  const size_t kMaxShow = 4096;
+
+  // hex＋ASCII ダンプ 1 ブロック（base から data[0..n)。x のクラシックダンプと同体裁）。
+  auto appendDump = [&](uint64_t base, const uint8_t* p, size_t n) {
+    for (size_t off = 0; off < n; off += 16) {
+      char head[24]; snprintf(head, sizeof(head), "0x%012llx  ", (unsigned long long)(base + off));
+      std::string line = head, asc;
+      for (int j = 0; j < 16; j++) {
+        if (off + (size_t)j < n) { uint8_t c = p[off + j]; char b[4]; snprintf(b, sizeof(b), "%02x ", c);
+          line += b; asc += (c >= 0x20 && c < 0x7f) ? (char)c : '.'; }
+        else line += "   ";
+        if (j == 7) line += ' ';
+      }
+      out.push_back(line + " |" + asc + "|");
+    }
+  };
+
+  // --- 書式なし: [begin,end) を hex＋ASCII ダンプ（vector<uint8_t>/バイナリ向けの安全な既定） ---
+  if (spec.empty()) {
+    size_t n = byteLen < kMaxShow ? (size_t)byteLen : kMaxShow;
+    if (count > 0 && (uint64_t)count < n) n = (size_t)count;
+    char hd[200]; snprintf(hd, sizeof(hd), "vector 0x%llx  size=%llu bytes, cap=%llu bytes, data 0x%llx",
+                           (unsigned long long)addr, (unsigned long long)byteLen, (unsigned long long)capBytes, (unsigned long long)begin);
+    out.push_back(hd);
+    if (byteLen == 0) { out.push_back("(空)"); return out; }
+    std::vector<uint8_t> buf(n, 0); size_t g2 = 0;
+    if (!target_.readMemory(begin, buf.data(), n, &g2) || g2 < n) { err = "データ(0x" + std::to_string(begin) + ")を読めません"; return out; }
+    appendDump(begin, buf.data(), n);
+    if (byteLen > n) out.push_back("  …(切り詰め)");
+    return out;
+  }
+
+  // --- 書式あり: 単位(b/h/w/g)を要素サイズとして型付き列挙（件数は size から自動） ---
+  char vfmt = 'x'; int vsize = 8;
+  for (char c : spec) {
+    if (c == 'b') vsize = 1; else if (c == 'h') vsize = 2; else if (c == 'w') vsize = 4; else if (c == 'g') vsize = 8;
+    else if (c=='x'||c=='d'||c=='u'||c=='o'||c=='t'||c=='c'||c=='f'||c=='a') vfmt = c;
+  }
+  if (vfmt == 'c') vsize = 1;
+  // スカラ整形（examine / mapWalk と同じ）。'a' は describePtr 注記。
+  auto fmtVal = [this](uint64_t v, char fmt, int size) -> std::string {
+    if (size < 8) v &= (size == 1 ? 0xFFULL : size == 2 ? 0xFFFFULL : 0xFFFFFFFFULL);
+    char b[96];
+    switch (fmt) {
+      case 'd': { uint64_t sv=v; if (size<8){uint64_t sign=1ULL<<(size*8-1); if(v&sign) sv=v|~((1ULL<<(size*8))-1);} snprintf(b,sizeof(b),"%lld",(long long)sv); break; }
+      case 'u': snprintf(b,sizeof(b),"%llu",(unsigned long long)v); break;
+      case 'o': snprintf(b,sizeof(b),"0%llo",(unsigned long long)v); break;
+      case 't': { std::string s; for (int i=size*8-1;i>=0;i--){ s+=((v>>i)&1)?'1':'0'; if(i&&i%8==0)s+=' '; } return s; }
+      case 'c': { uint8_t c=(uint8_t)(v&0xFF); if (c>=0x20&&c<0x7f) snprintf(b,sizeof(b),"0x%02x '%c'",c,(char)c); else snprintf(b,sizeof(b),"0x%02x",c); break; }
+      case 'a': { std::string w=describePtr(v); snprintf(b,sizeof(b),"0x%llx",(unsigned long long)v); return std::string(b)+(w.empty()?"":("  "+w)); }
+      case 'f': { if (size==4){float f;uint32_t u=(uint32_t)v;memcpy(&f,&u,4);snprintf(b,sizeof(b),"%g",(double)f);} else {double d;memcpy(&d,&v,8);snprintf(b,sizeof(b),"%g",d);} break; }
+      case 'x': default: snprintf(b,sizeof(b),"0x%0*llx",size*2,(unsigned long long)v); break;
+    }
+    return b;
+  };
+  const uint64_t size = byteLen / (uint64_t)vsize;
+  const uint64_t capElems = capBytes / (uint64_t)vsize;
+  long show = (count > 0) ? count : (long)size;
+  if (show > (long)size) show = (long)size;
+  const long kCapElems = 1024; if (show > kCapElems) show = kCapElems;
+  char hd[224]; snprintf(hd, sizeof(hd), "vector 0x%llx  size=%llu, cap=%llu（要素 %d バイト）, data 0x%llx",
+                         (unsigned long long)addr, (unsigned long long)size, (unsigned long long)capElems, vsize, (unsigned long long)begin);
+  out.push_back(hd);
+  if (size == 0) { out.push_back("(空)"); return out; }
+  for (long i = 0; i < show; i++) {
+    uint64_t ea = begin + (uint64_t)i * vsize;
+    uint8_t eb[8] = {0}; size_t g2 = 0;
+    if (!target_.readMemory(ea, eb, vsize, &g2) || g2 < (size_t)vsize) {
+      char b[64]; snprintf(b, sizeof(b), " [%ld] 0x%llx  ??", i, (unsigned long long)ea); out.push_back(b); continue;
+    }
+    uint64_t v = 0; for (int b = 0; b < vsize; b++) v |= (uint64_t)eb[b] << (8 * b);
+    std::string s = " [" + std::to_string(i) + "] " + fmtVal(v, vfmt, vsize);
+    // 要素が 8B ポインタで derefBytes>0 なら指す先を注記（vector<char*> / vector<T*> 用）。
+    if (derefBytes > 0 && vsize == 8 && v >= 0x1000) {
+      std::vector<uint8_t> db((size_t)derefBytes, 0); size_t g3 = 0;
+      if (target_.readMemory(v, db.data(), (size_t)derefBytes, &g3) && g3 > 0) {
+        std::string asc; for (size_t j = 0; j < g3; j++) { uint8_t c = db[j]; asc += (c >= 0x20 && c < 0x7f) ? (char)c : '.'; }
+        s += "  → \"" + asc + "\"";
+      }
+    }
+    out.push_back(s);
+  }
+  if ((long)size > show) { char b[64]; snprintf(b, sizeof(b), "  …他 %lld 件", (long long)((long)size - show)); out.push_back(b); }
+  return out;
+}
+
 // ===== :map（libc++ std::map/std::set の __tree 走査。v1 main.cpp の treeNodesLibcxx + handler を移植） =====
 std::vector<std::string> TargetSession::mapWalk(uint64_t treeAddr, const std::string& spec, uint64_t valoff,
                                                 long wantNodes, long derefBytes, std::string& title) {
