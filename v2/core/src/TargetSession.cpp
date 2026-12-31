@@ -896,20 +896,40 @@ std::vector<std::string> TargetSession::whatIs(uint64_t addr) {
 // long では size は両方とも +8（中央）に固定で、データポインタの位置だけ +16（既定）/ +0（alternate）と入れ替わる。
 // フラグビットはレイアウト／libc++ 版で位置が揺れるので信用せず、「そのワードをポインタとして size バイト読めるか」
 // を実地判定に使う（+16 → +0 の順。既定文字列は常に +16 で当たるので既定挙動は不変）。短い文字列は両様を試す。
-std::vector<std::string> TargetSession::cxxString(uint64_t addr, std::string& err) {
+std::vector<std::string> TargetSession::cxxString(uint64_t addr, bool asBytes, std::string& err) {
   std::vector<std::string> out;
   uint8_t raw[24] = {0}; size_t got = 0;
   if (!target_.readMemory(addr, raw, sizeof(raw), &got) || got < sizeof(raw)) {
     err = "オブジェクト(24 バイト)を読めません"; return out;
   }
   auto rd64 = [&](int off) { uint64_t v = 0; for (int i = 0; i < 8; i++) v |= (uint64_t)raw[off + i] << (8 * i); return v; };
-  auto quote = [](const uint8_t* p, size_t n) {
-    std::string s = "\"";
-    for (size_t i = 0; i < n; i++) { uint8_t c = p[i];
-      if (c == '\\' || c == '"') { s += '\\'; s += (char)c; }
-      else if (c >= 0x20 && c != 0x7f) s += (char)c;
-      else { char b[8]; snprintf(b, sizeof(b), "\\x%02x", c); s += b; } }
-    s += "\""; return s;
+  // 内容 p[0..n) を見出し header の後に描画。asBytes=false は引用文字列 1 行、true は hex＋ASCII ダンプ
+  // （base = 内容先頭の実アドレス。x のクラシックダンプと同体裁: 12 桁アドレス・8 バイト目後にひと空白・ASCII ガター）。
+  auto emit = [&](const std::string& header, const uint8_t* p, size_t n, uint64_t base, bool truncated) {
+    out.push_back(header);
+    if (!asBytes) {
+      std::string s = "\"";
+      for (size_t i = 0; i < n; i++) { uint8_t c = p[i];
+        if (c == '\\' || c == '"') { s += '\\'; s += (char)c; }
+        else if (c >= 0x20 && c != 0x7f) s += (char)c;
+        else { char b[8]; snprintf(b, sizeof(b), "\\x%02x", c); s += b; } }
+      s += "\""; out.push_back(s + (truncated ? "  …(切り詰め)" : ""));
+      return;
+    }
+    if (n == 0) { out.push_back("(空)"); return; }
+    for (size_t off = 0; off < n; off += 16) {
+      char head[24]; snprintf(head, sizeof(head), "0x%012llx  ", (unsigned long long)(base + off));
+      std::string line = head, asc;
+      for (int j = 0; j < 16; j++) {
+        if (off + (size_t)j < n) { uint8_t c = p[off + j]; char b[4]; snprintf(b, sizeof(b), "%02x ", c);
+          line += b; asc += (c >= 0x20 && c < 0x7f) ? (char)c : '.'; }
+        else line += "   ";
+        if (j == 7) line += ' '; // 8 バイト目の後にひと空白（x と同じ）
+      }
+      line += " |" + asc + "|";
+      out.push_back(line);
+    }
+    if (truncated) out.push_back("  …(切り詰め)");
   };
   const size_t kMaxShow = 4096;
   const uint64_t size = rd64(8); // long の size は両レイアウトとも +8
@@ -921,20 +941,19 @@ std::vector<std::string> TargetSession::cxxString(uint64_t addr, std::string& er
     if (!target_.readMemory(data, buf.data(), n, &g2) || g2 < n) return false;
     char hd[200]; snprintf(hd, sizeof(hd), "文字列 0x%llx  long(%s), len %llu, data 0x%llx",
                            (unsigned long long)addr, layout, (unsigned long long)size, (unsigned long long)data);
-    out.push_back(hd);
-    out.push_back(quote(buf.data(), n) + (size > n ? "  …(切り詰め)" : ""));
+    emit(hd, buf.data(), n, data, size > n);
     return true;
   };
   if (tryLong(rd64(16), "既定"))       return out; // 既定: data @ +16（既定文字列は必ずここで当たる）
   if (tryLong(rd64(0),  "alternate")) return out; // alternate: data @ +0
 
   // --- short 判定: 既定（size=先頭>>1・文字 +1〜）／alternate（size=末尾バイト・文字 +0〜）を両様で試す ---
-  auto emitShort = [&](size_t sz, const uint8_t* chars, const char* layout) {
+  auto emitShort = [&](size_t sz, uint64_t coff, const char* layout) {
     char hd[120]; snprintf(hd, sizeof(hd), "文字列 0x%llx  short(%s), len %zu", (unsigned long long)addr, layout, sz);
-    out.push_back(hd); out.push_back(quote(chars, sz));
+    emit(hd, raw + (coff - addr), sz, coff, false);
   };
-  if ((raw[0] & 1) == 0 && (size_t)(raw[0] >> 1) <= 22) { emitShort(raw[0] >> 1, raw + 1, "既定"); return out; }
-  if ((raw[23] & 0x80) == 0 && (size_t)(raw[23] & 0x7f) <= 23) { emitShort(raw[23] & 0x7f, raw, "alternate"); return out; }
+  if ((raw[0] & 1) == 0 && (size_t)(raw[0] >> 1) <= 22) { emitShort(raw[0] >> 1, addr + 1, "既定"); return out; }
+  if ((raw[23] & 0x80) == 0 && (size_t)(raw[23] & 0x7f) <= 23) { emitShort(raw[23] & 0x7f, addr, "alternate"); return out; }
 
   // --- どのレイアウトにも当てはまらない ---
   char hd[96]; snprintf(hd, sizeof(hd), "0x%llx は std::string として解釈できません（別型/未初期化/別 ABI?）", (unsigned long long)addr);

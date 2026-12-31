@@ -295,7 +295,7 @@ help.cmd.str                   = decode a libc++ std::string (SSO) and show its 
 help.cmd.map                   = walk a libc++ std::map/std::set
 usage.struct                   = usage: struct <type>,<expr>  (e.g. struct Point,$rsp; :types lists type names)
 usage.what                     = usage: what <expr>  (e.g. what $rsp / what 0x100003f8e)
-usage.str                      = usage: str <expr>  (e.g. str $rdi / str 0x7ff...; shows a libc++ std::string)
+usage.str                      = usage: str[/x] <expr>  (e.g. str $rdi; /x = byte (hex) dump; libc++ std::string)
 usage.map                      = usage: map[/fmt] <tree-expr> [valoff=0x20] [count|-] [deref-bytes]
 help.cmd.uselib                = show / set / clear the default library searched first when an expression omits the library name
 help.cmd.where                 = backtrace

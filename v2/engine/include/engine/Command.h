@@ -69,8 +69,9 @@ struct StructDump { std::string typeName; AddrSpec at; };
 struct TypeList { std::string image; std::string filter; };
 // :what <式>。アドレスの正体推定（結果は LinesResult）。
 struct WhatIs { AddrSpec at; };
-// :str <式>。式のアドレスにある libc++ std::string（SSO）を復号して内容を表示（結果は LinesResult）。
-struct StrDump { AddrSpec at; };
+// :str[/x] <式>。式のアドレスにある libc++ std::string（SSO）を復号して内容表示（結果は LinesResult）。
+// hex=true（str/x）は文字列でなくバイト配列（hex＋ASCII ダンプ）で表示（バイナリ std::string 用）。
+struct StrDump { AddrSpec at; bool hex = false; };
 // :map[/書式] <tree式> [値オフセット] [件数] [ポインタ先バイト数]。libc++ std::map/std::set の __tree 走査（結果は LinesResult）。
 struct MapWalk { AddrSpec at; std::string spec; uint64_t valoff = 0x20; long nodes = -1; long derefBytes = 0; };
 // :fnsize [式]。関数サイズ推定（結果は LinesResult）。式省略時は停止 PC（$pc）。

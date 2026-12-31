@@ -765,10 +765,11 @@ void Debugger::exec(RequestId id, cmd::WhatIs& c) {
 
 void Debugger::exec(RequestId id, cmd::StrDump& c) {
   if (!session_.isAttached()) { finishErr(id, Msg::of(MsgId::ErrNeedAttach)); return; }
-  evalThen(id, c.at, [this, id](bool ok, uint64_t addr, const Msg& eerr) {
+  bool hex = c.hex;
+  evalThen(id, c.at, [this, id, hex](bool ok, uint64_t addr, const Msg& eerr) {
     if (!ok) { finishErr(id, exprError(eerr)); return; }
     std::string err;
-    std::vector<std::string> lines = session_.cxxString(addr, err);
+    std::vector<std::string> lines = session_.cxxString(addr, hex, err);
     if (lines.empty()) { finishErr(id, Msg::of(MsgId::ErrDetail).str("detail", err)); return; }
     CommandResult r; r.ok = true; r.value = addr;
     LinesResult lr; lr.title = lines.front(); lr.lines.assign(lines.begin() + 1, lines.end());

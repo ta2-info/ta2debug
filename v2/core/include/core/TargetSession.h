@@ -153,9 +153,10 @@ public:
   // :what <addr>: アドレスの正体推定（イメージ/セグメント/セクション・VM リージョン・vtable/文字列・
   // ポインタ先）を日本語ラベル付きの行で返す（先頭は "0x.. の正体:" 見出し）。
   std::vector<std::string> whatIs(uint64_t addr);
-  // :str <addr>: addr にある libc++ std::string（24 バイト, SSO）を復号して内容を返す。
-  // 先頭行は見出し（short/long・長さ・容量・データポインタ）、2 行目に "内容" の引用。空なら err。
-  std::vector<std::string> cxxString(uint64_t addr, std::string& err);
+  // :str[/x] <addr>: addr にある libc++ std::string（24 バイト, SSO。既定/alternate 両対応）を復号して返す。
+  // 先頭行は見出し（short/long・レイアウト・長さ・データポインタ）、以降が内容。
+  // asBytes=false は引用文字列 1 行、true はバイト配列（hex＋ASCII）ダンプ。読めなければ空で err。
+  std::vector<std::string> cxxString(uint64_t addr, bool asBytes, std::string& err);
   // :map: libc++ std::map/std::set の __tree を走査してノード/値をダンプした行を返す。title に見出し。
   std::vector<std::string> mapWalk(uint64_t treeAddr, const std::string& spec, uint64_t valoff,
                                    long wantNodes, long derefBytes, std::string& title);
