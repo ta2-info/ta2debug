@@ -889,11 +889,13 @@ std::vector<std::string> TargetSession::whatIs(uint64_t addr) {
   return out;
 }
 
-// ===== :str（libc++ std::string の SSO 復号） =====
-// 実測の Apple libc++（既定レイアウト）: オブジェクトは 24 バイト。先頭バイトの最下位ビットが long フラグ。
-//   short（最下位ビット=0）: size = 先頭バイト>>1、文字はオフセット +1 からインライン（NUL 終端）。
-//   long （最下位ビット=1）: [0]=容量(最下位ビットが long フラグ, 実容量=word0&~1) [1]=size [2]=char* データ。
-// 先頭行は見出し、2 行目に内容の引用（印字可能はそのまま／制御・非 ASCII は \xNN）。
+// ===== :str（libc++ std::string の SSO 復号。既定／alternate 両レイアウト対応） =====
+// オブジェクトは 24 バイト。libc++ には 2 つの文字列レイアウトがある:
+//   既定(Apple 現行):  long = [cap(+0)][size(+8)][char* data(+16)]  /  short = 先頭バイト=size<<1・文字は +1 から。
+//   alternate:         long = [char* data(+0)][size(+8)][cap(+16)]  /  short = 文字は +0 から・末尾バイト(+23)=size。
+// long では size は両方とも +8（中央）に固定で、データポインタの位置だけ +16（既定）/ +0（alternate）と入れ替わる。
+// フラグビットはレイアウト／libc++ 版で位置が揺れるので信用せず、「そのワードをポインタとして size バイト読めるか」
+// を実地判定に使う（+16 → +0 の順。既定文字列は常に +16 で当たるので既定挙動は不変）。短い文字列は両様を試す。
 std::vector<std::string> TargetSession::cxxString(uint64_t addr, std::string& err) {
   std::vector<std::string> out;
   uint8_t raw[24] = {0}; size_t got = 0;
@@ -910,27 +912,36 @@ std::vector<std::string> TargetSession::cxxString(uint64_t addr, std::string& er
     s += "\""; return s;
   };
   const size_t kMaxShow = 4096;
-  if ((raw[0] & 1) == 0) { // short
-    size_t size = raw[0] >> 1; if (size > 22) size = 22;
-    char hd[96]; snprintf(hd, sizeof(hd), "文字列 0x%llx  short, len %zu", (unsigned long long)addr, size);
-    out.push_back(hd);
-    out.push_back(quote(raw + 1, size));
-  } else {                 // long
-    uint64_t cap = rd64(0) & ~1ull, size = rd64(8), data = rd64(16);
-    char hd[176]; snprintf(hd, sizeof(hd), "文字列 0x%llx  long, len %llu, cap %llu, data 0x%llx",
-                           (unsigned long long)addr, (unsigned long long)size, (unsigned long long)cap, (unsigned long long)data);
-    out.push_back(hd);
-    if (size > (1ull << 30)) { out.push_back("(len が異常に大きい。std::string でない／別 ABI／破損の可能性)"); return out; }
+  const uint64_t size = rd64(8); // long の size は両レイアウトとも +8
+  // --- long 判定: データポインタ候補（+16 既定 / +0 alternate）から size バイト読めたら採用 ---
+  auto tryLong = [&](uint64_t data, const char* layout) -> bool {
+    if (data < 0x1000 || size == 0 || size > (1ull << 30)) return false; // 明らかにポインタ/サイズでない
     size_t n = size < kMaxShow ? (size_t)size : kMaxShow;
-    if (n == 0) { out.push_back("\"\""); return out; }
     std::vector<uint8_t> buf(n, 0); size_t g2 = 0;
-    if (!target_.readMemory(data, buf.data(), n, &g2) || g2 < n) {
-      char eb[80]; snprintf(eb, sizeof(eb), "(データ 0x%llx を読めません)", (unsigned long long)data);
-      out.push_back(eb);
-    } else {
-      out.push_back(quote(buf.data(), n) + (size > n ? "  …(切り詰め)" : ""));
-    }
-  }
+    if (!target_.readMemory(data, buf.data(), n, &g2) || g2 < n) return false;
+    char hd[200]; snprintf(hd, sizeof(hd), "文字列 0x%llx  long(%s), len %llu, data 0x%llx",
+                           (unsigned long long)addr, layout, (unsigned long long)size, (unsigned long long)data);
+    out.push_back(hd);
+    out.push_back(quote(buf.data(), n) + (size > n ? "  …(切り詰め)" : ""));
+    return true;
+  };
+  if (tryLong(rd64(16), "既定"))       return out; // 既定: data @ +16（既定文字列は必ずここで当たる）
+  if (tryLong(rd64(0),  "alternate")) return out; // alternate: data @ +0
+
+  // --- short 判定: 既定（size=先頭>>1・文字 +1〜）／alternate（size=末尾バイト・文字 +0〜）を両様で試す ---
+  auto emitShort = [&](size_t sz, const uint8_t* chars, const char* layout) {
+    char hd[120]; snprintf(hd, sizeof(hd), "文字列 0x%llx  short(%s), len %zu", (unsigned long long)addr, layout, sz);
+    out.push_back(hd); out.push_back(quote(chars, sz));
+  };
+  if ((raw[0] & 1) == 0 && (size_t)(raw[0] >> 1) <= 22) { emitShort(raw[0] >> 1, raw + 1, "既定"); return out; }
+  if ((raw[23] & 0x80) == 0 && (size_t)(raw[23] & 0x7f) <= 23) { emitShort(raw[23] & 0x7f, raw, "alternate"); return out; }
+
+  // --- どのレイアウトにも当てはまらない ---
+  char hd[96]; snprintf(hd, sizeof(hd), "0x%llx は std::string として解釈できません（別型/未初期化/別 ABI?）", (unsigned long long)addr);
+  out.push_back(hd);
+  char w[120]; snprintf(w, sizeof(w), "  raw: +0=0x%llx +8=0x%llx +16=0x%llx",
+                        (unsigned long long)rd64(0), (unsigned long long)rd64(8), (unsigned long long)rd64(16));
+  out.push_back(w);
   return out;
 }
 
