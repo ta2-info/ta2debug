@@ -209,7 +209,10 @@ bool Expression::parseName(uint64_t& v) {
 
   if (name.empty()) return fail(Msg::of(MsgId::ErrExprNoName));
 
-  // ライブラリ名省略時: 既定ライブラリ（uselib、未設定なら主実行ファイル）→ 主実行ファイル の順に探す。
+  // ライブラリ名省略時の探索優先順（v1 Session::preferredImages と同一）:
+  //   1. uselib で明示指定した既定ライブラリ 2. いま PC が居るイメージ（実行文脈）3. 主実行ファイル
+  // 「実行文脈」を主実行ファイルより前に差し込むことで、ライブラリ内で停止中に同名シンボルが
+  // そのライブラリと main の双方にある場合でも、停止中のライブラリ側を優先する。
   const Image* defImg = ctx_.evalDefaultLibImage();
   const Image* mainImg = ctx_.evalImages().mainExecutable();
   if (name == "lib") {
@@ -233,10 +236,25 @@ bool Expression::parseName(uint64_t& v) {
     v = im->loadAddr;
     return true;
   }
-  if (!defImg && !mainImg) { pos_ = start; return fail(Msg::of(MsgId::ErrExprNoImages).str("name", name)); }
+  // 実行文脈（いま PC が居るイメージ）。停止中かつ PC が読めるときだけ確定する。
+  const Image* ctxImg = nullptr;
+  { uint64_t pc = 0; if (ctx_.evalStopped() && ctx_.evalReadRegister("pc", pc) && pc) ctxImg = ctx_.evalImages().byAddress(pc); }
+  // 優先順 #1 は「uselib で明示設定した既定ライブラリ」のみ。defImg（evalDefaultLibImage）は
+  // 未設定時に main へフォールバックするので、ここで使うと main が常に最優先になってしまう。
+  const Image* useLibImg = ctx_.evalDefaultLibExplicit();
+  if (!useLibImg && !ctxImg && !mainImg) { pos_ = start; return fail(Msg::of(MsgId::ErrExprNoImages).str("name", name)); }
+  // 優先順に探し、最初に見つかったイメージで確定（重複イメージはスキップ）。
   std::vector<const Symbol*> hits;
-  if (defImg) hits = ctx_.evalSymbols().byName(*defImg, name);
-  if (hits.empty() && mainImg && mainImg != defImg) hits = ctx_.evalSymbols().byName(*mainImg, name);
+  const Image* pref[3] = { useLibImg, ctxImg, mainImg };
+  const Image* searched[3] = { nullptr, nullptr, nullptr }; int ns = 0;
+  for (const Image* im : pref) {
+    if (!im) continue;
+    bool dup = false; for (int k = 0; k < ns; k++) if (searched[k] == im) { dup = true; break; }
+    if (dup) continue;
+    searched[ns++] = im;
+    hits = ctx_.evalSymbols().byName(*im, name);
+    if (!hits.empty()) break;
+  }
   if (!hits.empty()) {
     for (auto* s : hits) if (s->addr != hits[0]->addr) { pos_ = start; return fail(ambiguousMsg(hits)); }
     v = hits[0]->addr; return true;

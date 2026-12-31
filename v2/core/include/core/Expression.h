@@ -40,6 +40,9 @@ public:
   virtual Symbols& evalSymbols() = 0;
   // 既定ライブラリ（uselib。未設定／見つからなければ主実行ファイル）。無ければ nullptr。
   virtual const Image* evalDefaultLibImage() = 0;
+  // uselib で明示設定された既定ライブラリのみ（未設定なら nullptr。主実行ファイルへはフォールバックしない）。
+  // シンボル探索の優先順（実行文脈より前に置く #1）に使う。
+  virtual const Image* evalDefaultLibExplicit() = 0;
   // 全イメージ横断探索の中断要求と進捗（イメージ単位）。既定は「中断なし・進捗なし」。
   // Expression::setAsync が設定されていればそちらが優先される。
   virtual bool evalCancelRequested() { return false; }

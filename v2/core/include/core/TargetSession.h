@@ -186,6 +186,9 @@ public:
   ImageList& evalImages() override { return images_; }
   Symbols& evalSymbols() override { return symbols_; }
   const Image* evalDefaultLibImage() override { return defaultLibImage(); }
+  const Image* evalDefaultLibExplicit() override {
+    return defaultLib_.empty() ? nullptr : images_.byName(defaultLib_);
+  }
 
 private:
   // メイン実行ファイル（MH_EXECUTE）のエントリ点を実行時アドレスで返す（0=不明）。launch の初期停止用。
