@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <unordered_map>
 #include <utility>
 
 #include "core/Backtracer.h"
@@ -250,28 +251,52 @@ DisasmResult Debugger::disassemble(uint64_t addr, int count, DisasmOptions o, Th
 }
 
 // top の n 命令前のアドレスを返す。x86 は可変長で後方デコードが曖昧なので、手前から前方デコードして
-// top にちょうど揃う命令列を探し、その n 個前を返す。見つからなければ top（v1 disasmBack）。
+// top にちょうど揃う並びを探す。arm64 等の固定長は常に一意。
+//
+// 手法（窓拡張＋多数決）: top の手前を広め（助走込み）に 1 回だけ読み、その窓内の全開始オフセットから
+// それぞれ前方デコードする。x86 は自己同期性があり、どこから始めても数命令で正しい境界へ収束するため、
+// 「top にちょうど揃った並び」の n 命令前アドレスは多くの開始点で一致する。それを投票し最多票を採用する
+// （旧実装の「最初に同期した開始点を採用」より、関数先頭直前のパディング/データ混在での誤同期に強い）。
+// 同期が 1 つも無ければ top（呼び出し側が最小刻みへフォールバック）。収束の裏付けが薄い開始点
+// （top までの命令数が少ない）は投票に入れない。
 uint64_t Debugger::disasmBack(uint64_t top, int n) {
   if (n <= 0) return top;
   QueryLock lk(stateMu_, teardown_);
   if (!lk || !session_.isAttached()) return top;
   Disassembler dis(session_.arch(), intel_.load());
   const size_t kMaxLen = 15;                 // x86 命令の最大長
-  size_t window = (size_t)n * kMaxLen + 32;  // n 命令を確実に含む手前幅
-  for (size_t slack = 0; slack <= 24; slack++) { // 開始位置を 1 byte ずつずらし top に同期する並びを探す
-    uint64_t start = top - (uint64_t)(window + slack);
-    size_t len = window + slack + kMaxLen; std::vector<uint8_t> buf(len, 0); size_t got = 0;
-    if (!session_.target().readMemory(start, buf.data(), len, &got) || got < window) continue;
-    session_.maskBreakpoints(start, buf.data(), got);
-    auto insns = dis.disasm(buf.data(), got, start, 4096);
-    int topIdx = -1;
-    for (int i = 0; i < (int)insns.size(); i++) {
-      if (insns[i].address == top) { topIdx = i; break; }  // top が境界として現れた＝同期した
-      if (insns[i].address > top) break;                   // top を跨いだ＝ずれている。slack を変えて再試行
-    }
-    if (topIdx >= 0) return insns[std::max(0, topIdx - n)].address;
+  // 助走を厚めに（旧 +32 → +96）。手前が未マップなら窓を詰めて読めるところまで下げる。
+  size_t window = (size_t)n * kMaxLen + 96;
+  uint64_t start0 = 0; size_t got = 0; std::vector<uint8_t> buf;
+  for (;;) {
+    start0 = top - (uint64_t)window;
+    size_t len = window + kMaxLen; buf.assign(len, 0); got = 0;
+    if (session_.target().readMemory(start0, buf.data(), len, &got) && got >= window) break;
+    if (window <= (size_t)n * kMaxLen + 16) return top; // これ以上詰められない＝同期不能
+    window -= 32;
   }
-  return top; // 同期できない異常時は動かさない
+  session_.maskBreakpoints(start0, buf.data(), got);
+  const size_t kLead = std::max((size_t)n, (size_t)3); // top まで最低このくらい命令を復号した開始点だけ投票（収束の裏付け）
+  std::unordered_map<uint64_t, int> votes; int bestVotes = 0; uint64_t best = 0;
+  uint64_t fallback = 0; bool haveFb = false; // 投票が全く立たない時の保険（最奥＝最長助走の開始点が最初に同期した結果）
+  for (size_t s = 0; s < window; s++) {           // 窓内の全開始オフセット（1 バイト刻み。s=0 が最奥＝助走最長）
+    if (got <= s) break;
+    auto insns = dis.disasm(buf.data() + s, got - s, start0 + s, 4096);
+    for (size_t i = 0; i < insns.size(); i++) {
+      if (insns[i].address == top) {              // top が境界として現れた＝同期
+        if (i >= (size_t)n) {
+          uint64_t cand = insns[i - n].address;
+          if (!haveFb) { fallback = cand; haveFb = true; } // 最奥開始点の同期（lead フィルタ前）
+          if (i >= kLead) { int v = ++votes[cand]; if (v > bestVotes) { bestVotes = v; best = cand; } }
+        }
+        break;
+      }
+      if (insns[i].address > top) break;          // top を跨いだ＝この開始点は不同期
+    }
+  }
+  if (bestVotes > 0) return best;   // 収束投票の最多票（通常はこれ）
+  if (haveFb) return fallback;      // 投票が立たない短助走域では最奥同期点に頼る（旧実装相当の下限）
+  return top;                       // 同期皆無＝呼び出し側が最小刻みへ
 }
 
 uint64_t Debugger::insnBefore(uint64_t renderTop, uint64_t base) {
