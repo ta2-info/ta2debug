@@ -146,11 +146,11 @@ private:
     term_.setHover(row, c0, c1);
     hoverStatus_ = w;
     auto sym = rowSymAddr_.find(row); // この逆アセ行に解決済みの分岐先（call/jmp の飛び先）があれば優先
-    if (sym != rowSymAddr_.end()) {
+    if (inDisasmCols(col) && sym != rowSymAddr_.end()) { // 右のレジスタ列ホバーは逆アセ注釈を出さない
       char hx[20]; snprintf(hx, sizeof(hx), "0x%llx", (unsigned long long)sym->second);
       std::string d = formatDescribe(dbg_.describe(sym->second));
       hoverStatus_ = w + "  →  " + std::string(hx) + (d.empty() ? "" : ("  " + d));
-    } else {
+    } else if (inDisasmCols(col)) {
       auto la = rowAddr_.find(row); // それ以外の逆アセ行は、その命令の所在（関数+オフセット）を併記
       if (la != rowAddr_.end()) {
         std::string d = formatDescribe(dbg_.describe(la->second));
@@ -190,9 +190,9 @@ private:
   }
 
   // この画面行に紐づくアドレスを返す（逆アセ命令行＝rowAddr_ / backtrace フレーム行＝rowFrameAddr_）。
-  bool rowAddress(int row, uint64_t& out) const {
-    auto it = rowAddr_.find(row); if (it != rowAddr_.end()) { out = it->second; return true; }
-    auto ft = rowFrameAddr_.find(row); if (ft != rowFrameAddr_.end()) { out = ft->second; return true; }
+  bool rowAddress(int row, int col, uint64_t& out) const {
+    if (inDisasmCols(col)) { auto it = rowAddr_.find(row); if (it != rowAddr_.end()) { out = it->second; return true; } } // 逆アセ命令行（右のレジスタ列クリックは除外）
+    auto ft = rowFrameAddr_.find(row); if (ft != rowFrameAddr_.end()) { out = ft->second; return true; } // backtrace は下段全幅なので列ゲート不要
     return false;
   }
 
@@ -224,7 +224,7 @@ private:
         }
       }
       // 選択が無ければ従来どおり行アドレスが対象（逆アセ命令 / backtrace フレーム）
-      uint64_t lineAddr = 0; if (!rowAddress(row, lineAddr)) return;
+      uint64_t lineAddr = 0; if (!rowAddress(row, col, lineAddr)) return;
       auto st = rowSymAddr_.find(row);
       uint64_t symAddr = (st != rowSymAddr_.end()) ? st->second : lineAddr; // 逆アセ call 行なら呼び出し先、他は行自身
       if (mods & 8) { // Option: ジャンプ（追従解除してそのアドレスへ）
@@ -245,7 +245,7 @@ private:
     lastClickAt_ = now; lastClickRow_ = row;
     if (dbl) {
       lastClickRow_ = -1;
-      uint64_t a = 0; if (rowAddress(row, a)) dbg_.post(cmd::ToggleBreakpointAt{a});
+      uint64_t a = 0; if (rowAddress(row, col, a)) dbg_.post(cmd::ToggleBreakpointAt{a});
       return;
     }
     // シングルクリック: カーソル直下（＝下線中）の語をクリップボードへ。どの枠でも可。
@@ -804,6 +804,20 @@ private:
   }
 
   // ---- 描画 ----
+  // 列 [col, col+width) の 1 行を空白で消す（clearLine は物理行全体を消すので 2 カラムでは隣列を壊す）。
+  void clearCols(int col, int row, int width) { if (width > 0) term_.putAt(col, row, std::string((size_t)width, ' ')); }
+  // 2 カラム標準のレジスタ列幅（1 本=26 桁）。height 行に全 n 本を収めるのに要るサブ列数を基準に、
+  // 逆アセンブルを 44 桁以上残す範囲で上限を掛ける。返り値は 26 の倍数＝renderRegs が実際に描くサブ列数と一致。
+  int regWidthFor(int height, int cols) {
+    int n = (int)dbg_.registers(viewThread_).regs.size();
+    int need = (n + std::max(1, height) - 1) / std::max(1, height); // 全部収めるのに要るサブ列数
+    int cap = std::max(1, (cols - 44) / 26);                        // 逆アセを 44 桁以上残すサブ列上限
+    int ncol = std::max(1, std::min(need, cap));
+    return ncol * 26;
+  }
+  // クリック/ホバー列が逆アセ枠内か（2 カラム時に右のレジスタ列を逆アセ命令行と誤認しないゲート）。
+  bool inDisasmCols(int col) const { return col >= dColL_ && col < dColR_; }
+
   void render() {
     int rows = term_.rows(), cols = term_.cols();
     // ビュー種別（通常/オーバーレイ/ピッカ/編集/シンボル）が変わった瞬間に選択反転・ホバー下線を消す。
@@ -837,50 +851,71 @@ private:
       return;
     }
 
-    // レイアウトで領域配分（0=標準 / 1=コード広め / 2=逆アセンブルのみ / 3=レジスタ重視）。
-    int R = 6, B = 5;
-    switch (layout_) {
-      case 1: R = 4; B = 3; break;
-      case 2: R = 0; B = 0; break;
-      case 3: R = 12; B = 3; break;
-      default: break;
-    }
-    // マルチスレッドのときだけスレッド枠 T（見出し＋最大 4 行）を確保。
     auto th = dbg_.threads();
-    int T = (th.size() > 1 && layout_ != 2) ? std::min(5, 1 + (int)th.size()) : 0;
-    int D = rows - 1 - R - B - T - 1; if (D < 3) { D = std::max(3, rows - 2); R = B = T = 0; }
-    int row = 1;
-    dPaneA_ = row; row = renderDisasm(row, D, cols); dPaneB_ = row; // ホイール判定用に各枠の行範囲 [A,B) を記録
-    if (R > 0) row = renderRegs(row, R, cols);
-    tPaneA_ = tPaneB_ = -1; if (T > 0) { tPaneA_ = row; row = renderThreads(row, T, cols, th); tPaneB_ = row; }
-    bPaneA_ = bPaneB_ = -1; if (B > 0) { bPaneA_ = row; row = renderBacktrace(row, B, cols); bPaneB_ = row; }
+    bool multi = th.size() > 1;
+    const int GAP = 2;
+    if (layout_ == 0 && cols >= 60) {
+      // 標準（2 カラム・v1 相当）: 左=逆アセンブル（縦長）/ 右=レジスタ（複数スレッド時はその下にスレッド枠）/ 下段=backtrace 全幅。
+      int H = rows - 2;                                   // 行0=ヘッダ, 最下=ステータス
+      int bh = std::min(std::max(H / 3, 6), 14); bh = std::min(bh, H - 4); if (bh < 3) bh = 0; // 下段 backtrace 高
+      int topH = H - bh - (bh > 0 ? 1 : 0);               // 上段（逆アセ/レジスタ）高
+      int rw = regWidthFor(topH, cols);                   // レジスタ列幅（全部収まる幅。逆アセを 44 桁以上残す）
+      int leftW = cols - rw - GAP;                        // 逆アセンブル幅
+      int rcol = cols - rw;                               // レジスタ列の開始桁
+      dPaneA_ = 1; renderDisasm(0, 1, topH, leftW); dPaneB_ = 1 + topH;
+      // 右列: レジスタ、複数スレッドならその下にスレッド枠。
+      int tH = multi ? std::min(1 + (int)th.size(), topH - 6) : 0; if (tH < 2) tH = 0;
+      int regH = topH - (tH > 0 ? tH + 1 : 0);
+      renderRegs(rcol, 1, regH, rw);
+      tPaneA_ = tPaneB_ = -1;
+      if (tH > 0) { int trow = 1 + regH + 1; tPaneA_ = trow; renderThreads(rcol, trow, tH, rw, th); tPaneB_ = trow + tH; }
+      bPaneA_ = bPaneB_ = -1;
+      if (bh > 0) { int brow = 1 + topH + 1; bPaneA_ = brow; renderBacktrace(0, brow, bh, cols); bPaneB_ = brow + bh; }
+    } else {
+      // 縦積み（1=コード広め / 2=逆アセのみ / 3=レジスタ重視、および cols<60 の標準フォールバック）。
+      int R = 6, B = 5;
+      switch (layout_) {
+        case 1: R = 4; B = 3; break;
+        case 2: R = 0; B = 0; break;
+        case 3: R = 12; B = 3; break;
+        default: break; // 0（狭端末フォールバック）は既定 R=6/B=5
+      }
+      int T = (multi && layout_ != 2) ? std::min(5, 1 + (int)th.size()) : 0;
+      int D = rows - 1 - R - B - T - 1; if (D < 3) { D = std::max(3, rows - 2); R = B = T = 0; }
+      int row = 1;
+      dPaneA_ = row; row = renderDisasm(0, row, D, cols); dPaneB_ = row;
+      if (R > 0) row = renderRegs(0, row, R, cols);
+      tPaneA_ = tPaneB_ = -1; if (T > 0) { tPaneA_ = row; row = renderThreads(0, row, T, cols, th); tPaneB_ = row; }
+      bPaneA_ = bPaneB_ = -1; if (B > 0) { bPaneA_ = row; row = renderBacktrace(0, row, B, cols); bPaneB_ = row; }
+    }
     renderBottom(rows, cols);
     term_.flush();
   }
 
   // スレッド枠（★=停止スレッド / 👁=表示中。Tab でフォーカスし ↑↓ で表示切替）。
-  int renderThreads(int top, int h, int cols, const std::vector<ThreadInfo>& th) {
+  int renderThreads(int col, int top, int h, int width, const std::vector<ThreadInfo>& th) {
     bool focus = (focus_ == Focus::Threads);
     threadRows_ = std::max(1, h - 1); // 見出し 1 行を除いた可視行数（Ctrl+F/B の 1 ページ幅）
     ThreadId viewT = viewThread_;
     std::string title = std::string(focus ? "▶" : "") + "threads " + std::to_string(th.size());
-    term_.putAt(0, top, "\x1b[2m" + title + "\x1b[0m");
+    term_.putAt(col, top, "\x1b[2m" + ui::fitWidth(title, width) + "\x1b[0m");
     int y = 1;
     for (int i = 0; i < (int)th.size() && y < h; i++, y++) {
       const auto& t = th[i];
       bool isView = (viewT == 0 && t.isStopThread) || (viewT != 0 && t.id == viewT);
       char tb[64]; snprintf(tb, sizeof(tb), "%s%s tid 0x%x", t.isStopThread ? "★" : "  ", isView ? "👁" : "  ", (unsigned)t.id);
       std::string s = tb;
-      if (focus && i == threadSel_) s = "\x1b[7m" + ui::fitWidth(s, cols) + "\x1b[0m";
-      else s = ui::fitWidth(s, cols);
-      term_.putAt(0, top + y, s);
+      if (focus && i == threadSel_) s = "\x1b[7m" + ui::fitWidth(s, width) + "\x1b[0m";
+      else s = ui::fitWidth(s, width);
+      term_.putAt(col, top + y, s);
     }
-    for (; y < h; y++) term_.clearLine(top + y);
+    for (; y < h; y++) clearCols(col, top + y, width);
     return top + h;
   }
 
-  int renderDisasm(int top, int h, int cols) {
+  int renderDisasm(int col, int top, int h, int cols) {
     disasmRows_ = std::max(1, h); // Ctrl+F/B の 1 ページ幅
+    dColL_ = col; dColR_ = col + cols; // マウス判定用に逆アセ枠の列範囲を記録（2 カラム時の誤認防止）
     // 関数見出し・ソース行も 1 行と数えて枠の高さ h で打ち切る（withSource + maxRows）。
     DisasmOptions o; o.withSource = true; o.maxRows = h;
     DisasmResult dr = dbg_.disassemble(viewTop(), h, o, viewThread_);
@@ -892,14 +927,14 @@ private:
     for (const auto& l : dr.lines) {
       if (y >= h) break;
       if (l.funcHeader && !l.funcHeader->empty()) { // 関数見出し（シアン）
-        term_.putAt(0, top + y, ui::fitWidth("\x1b[36m" + *l.funcHeader + ":\x1b[0m", cols)); if (++y >= h) break;
+        term_.putAt(col, top + y, ui::fitWidth("\x1b[36m" + *l.funcHeader + ":\x1b[0m", cols)); if (++y >= h) break;
       }
       if (l.source) { // ソース行（薄色）。同じ行の連続は出さない
         char sb[32]; snprintf(sb, sizeof(sb), "%s:%d", l.source->file.c_str(), l.source->line);
         std::string key = sb; std::string txt = l.source->text;
         size_t a0 = txt.find_first_not_of(" \t"); txt = (a0 == std::string::npos) ? std::string() : txt.substr(a0);
         std::string srcline = std::string("    \x1b[2m") + sb + "  " + txt + "\x1b[0m";
-        if (key != lastSrc) { term_.putAt(0, top + y, ui::fitWidth(srcline, cols)); lastSrc = key; if (++y >= h) break; }
+        if (key != lastSrc) { term_.putAt(col, top + y, ui::fitWidth(srcline, cols)); lastSrc = key; if (++y >= h) break; }
       }
       bool isCursor = (cursor_ != 0 && l.addr == cursor_); // 選択カーソル行（PC 追従中 cursor_==0 は出さない）
       std::string mark = l.bp.kind != BpMark::None ? (l.bp.kind == BpMark::Soft ? "\x1b[31m●\x1b[0m" : "\x1b[33m◆\x1b[0m") : " ";
@@ -931,7 +966,7 @@ private:
       std::string out = ui::fitWidth(line, cols);
       if (l.isPc) out = wrapAttr(out, "\x1b[7m");         // PC 行は行全体を反転（v1 の反転バー）
       else if (isCursor) out = wrapAttr(out, "\x1b[4m");  // カーソル行（PC でない）は行全体に下線
-      term_.putAt(0, top + y, out);
+      term_.putAt(col, top + y, out);
       rowAddr_[top + y] = l.addr; // この画面行＝この命令（マウスクリック用）
       // Shift/Option クリックの対象: call/jmp で飛び先が解けていれば呼び出し先、無ければ行自身。
       if (l.target && l.target->resolved && l.target->addr) {
@@ -940,7 +975,7 @@ private:
       }
       y++;
     }
-    for (; y < h; y++) term_.clearLine(top + y);
+    for (; y < h; y++) clearCols(col, top + y, cols);
     return top + h;
   }
 
@@ -1019,21 +1054,21 @@ private:
     term_.flush();
   }
 
-  int renderRegs(int top, int h, int cols) {
+  int renderRegs(int col, int top, int h, int width) {
     auto rs = dbg_.registers(viewThread_);
     std::vector<std::string> cells;
     for (auto& r : rs.regs) { char b[48]; snprintf(b, sizeof(b), "%-6s=0x%016llx", r.name.c_str(), (unsigned long long)r.value); cells.push_back(b); }
-    int colW = 26, ncol = std::max(1, cols / colW), y = 0;
+    int colW = 26, ncol = std::max(1, width / colW), y = 0;
     for (size_t i = 0; i < cells.size() && y < h; ) {
       std::string line;
       for (int c = 0; c < ncol && i < cells.size(); c++, i++) line += ui::fitWidth(cells[i], colW) ;
-      term_.putAt(0, top + y, ui::fitWidth(line, cols)); y++;
+      term_.putAt(col, top + y, ui::fitWidth(line, width)); y++;
     }
-    for (; y < h; y++) term_.clearLine(top + y);
+    for (; y < h; y++) clearCols(col, top + y, width);
     return top + h;
   }
 
-  int renderBacktrace(int top, int h, int cols) {
+  int renderBacktrace(int col, int top, int h, int cols) {
     bool focus = (focus_ == Focus::Backtrace);
     auto frames = dbg_.backtrace(viewThread_, viewThread_ != 0); // 別スレッドは軽量走査
     int visible = h - 1; if (visible < 1) visible = 1;           // 見出し 1 行を除いた表示可能行数
@@ -1051,13 +1086,13 @@ private:
       snprintf(rng, sizeof(rng), "  [%d-%d]%s", lo, hi, focus ? " ↑↓" : " Tab+↑↓");
       title += rng;
     }
-    term_.putAt(0, top, "\x1b[2m" + ui::fitWidth(title, cols) + "\x1b[0m");
+    term_.putAt(col, top, "\x1b[2m" + ui::fitWidth(title, cols) + "\x1b[0m");
     int y = 1;
     for (int fi = btTop_; fi < (int)frames.size() && y < h; fi++, y++) {
-      term_.putAt(0, top + y, ui::fitWidth("  " + report_.frame(frames[fi]), cols));
+      term_.putAt(col, top + y, ui::fitWidth("  " + report_.frame(frames[fi]), cols));
       rowFrameAddr_[top + y] = frames[fi].pc; // この画面行＝このフレーム PC（Shift/Option/ダブルクリック対象）
     }
-    for (; y < h; y++) term_.clearLine(top + y);
+    for (; y < h; y++) clearCols(col, top + y, cols);
     return top + h;
   }
 
@@ -1106,6 +1141,7 @@ private:
   int btTop_ = 0;            // backtrace 枠のスクロール位置（Focus::Backtrace 時に ↑↓ で移動）
   int disasmRows_ = 1, btRows_ = 1, threadRows_ = 1; // 直近に描画した各枠の可視行数（Ctrl+F/B の 1 ページ幅）
   int dPaneA_ = -1, dPaneB_ = -1, tPaneA_ = -1, tPaneB_ = -1, bPaneA_ = -1, bPaneB_ = -1; // 各枠の画面行範囲 [A,B)（ホイール対象の判定用）
+  int dColL_ = 0, dColR_ = 1 << 30; // 逆アセ枠の列範囲 [L,R)（2 カラム時に右のレジスタ列クリックを逆アセと誤認しないため。既定=全幅）
 
   bool quit_ = false, cmdMode_ = false;
   std::string cmdline_, status_;
