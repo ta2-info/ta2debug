@@ -80,14 +80,23 @@ int displayWidth(const std::string& s) {
 
 std::string fitWidth(const std::string& s, int width) {
   if (width < 0) width = 0;
-  std::string out; int w = 0;
+  std::string out; int w = 0; bool dirty = false; // dirty=未リセットの表示属性が立っている
   for (size_t i = 0; i < s.size();) {
-    if (size_t a = ansiLen(s, i)) { out.append(s, i, a); i += a; continue; } // ANSI は幅 0 で素通し
+    if (size_t a = ansiLen(s, i)) {
+      out.append(s, i, a);                        // ANSI は幅 0 で素通し（途中では決して割らない）
+      // SGR（最終バイト 'm'）だけ属性状態を追う。パラメタが空か "0" のみ＝リセット、それ以外は属性 ON。
+      if (a >= 3 && s[i + a - 1] == 'm') { std::string p = s.substr(i + 2, a - 3); dirty = !(p.empty() || p == "0"); }
+      i += a; continue;
+    }
     int len = 1; uint32_t cp = decodeUtf8(s, i, len);
     int cw = cpWidth(cp);
     if (w + cw > width) break;                 // これ以上は入らない（全角は割らない）
     out.append(s, i, len); w += cw; i += len;
   }
+  // 幅で打ち切った（または元々閉じ忘れの）行で属性が立ったままだと、右の余白と次行以降へ色・反転が
+  // 漏れる。打ち切り地点で属性が立っていれば必ず閉じる。余白は既定属性で埋める（反転バー等は呼び出し側の
+  // wrapAttr がこの \x1b[0m の後に属性を貼り直すので全幅表示は保たれる）。
+  if (dirty) out += "\x1b[0m";
   for (; w < width; w++) out += ' ';            // 右を空白で埋める
   return out;
 }
