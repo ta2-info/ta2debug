@@ -319,6 +319,10 @@ private:
         break;
       case 0x06: pageScroll(+1); break; // Ctrl+F: フォーカス枠を 1 ページ進める
       case 0x02: pageScroll(-1); break; // Ctrl+B: フォーカス枠を 1 ページ戻す
+      case 0x03: // Ctrl+C: 実行中の対象を割り込み停止（auto 中は auto を中断）。raw モードで ISIG を落として
+                 // いるので Ctrl+C はバイト 0x03 として届く（SIGINT にはならない）。idle/stopped では無視。
+        if (dbg_.state() == RunState::Running) { dbg_.interrupt(); status_ = tr_.tr(Msg::of(MsgId::UiInterrupting)); }
+        break;
       default: break;
     }
   }
@@ -615,7 +619,7 @@ private:
         auto add = [&](MsgId m) { lines.push_back(tr_.tr(Msg::of(m))); };
         add(MsgId::UiHelpKeysTitle);
         for (MsgId m : { MsgId::UiKeyColon, MsgId::UiKeyStep, MsgId::UiKeyNext, MsgId::UiKeyNextHw,
-                         MsgId::UiKeyCont, MsgId::UiKeyAuto, MsgId::UiKeyReg, MsgId::UiKeyBp, MsgId::UiKeyLayout,
+                         MsgId::UiKeyCont, MsgId::UiKeyAuto, MsgId::UiKeyInterrupt, MsgId::UiKeyReg, MsgId::UiKeyBp, MsgId::UiKeyLayout,
                          MsgId::UiKeyBytes, MsgId::UiKeyThread, MsgId::UiKeyCursor, MsgId::UiKeyPage, MsgId::UiKeyEsc, MsgId::UiKeyQuit })
           lines.push_back("  " + tr_.tr(Msg::of(m)));
         lines.push_back("");
