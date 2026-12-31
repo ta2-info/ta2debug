@@ -292,6 +292,7 @@ private:
       case 'L': layout_ = (layout_ + 3) % 4; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break; // 逆回し
       case '1': case '2': case '3': case '4': // 数字で直接レイアウト選択（1〜4 = layout 0〜3）
         layout_ = c - '1'; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break;
+      case 'd': showBytes_ = !showBytes_; status_ = tr_.tr(Msg::of(showBytes_ ? MsgId::UiBytesShown : MsgId::UiBytesHidden)); break; // 逆アセンブル行の生バイト列トグル
       case 'b': { uint64_t a = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (a) dbg_.post(cmd::ToggleBreakpointAt{a}); break; } // カーソル/PC にブレイク
       case '\t': { // 表示中の枠を Tab で巡回（逆アセ → スレッド枠（複数時）→ backtrace 枠 → …）
         auto th = dbg_.threads();
@@ -615,7 +616,7 @@ private:
         add(MsgId::UiHelpKeysTitle);
         for (MsgId m : { MsgId::UiKeyColon, MsgId::UiKeyStep, MsgId::UiKeyNext, MsgId::UiKeyNextHw,
                          MsgId::UiKeyCont, MsgId::UiKeyAuto, MsgId::UiKeyReg, MsgId::UiKeyBp, MsgId::UiKeyLayout,
-                         MsgId::UiKeyThread, MsgId::UiKeyCursor, MsgId::UiKeyPage, MsgId::UiKeyEsc, MsgId::UiKeyQuit })
+                         MsgId::UiKeyBytes, MsgId::UiKeyThread, MsgId::UiKeyCursor, MsgId::UiKeyPage, MsgId::UiKeyEsc, MsgId::UiKeyQuit })
           lines.push_back("  " + tr_.tr(Msg::of(m)));
         lines.push_back("");
         add(MsgId::UiHelpMouseTitle);
@@ -884,6 +885,8 @@ private:
     DisasmOptions o; o.withSource = true; o.maxRows = h;
     DisasmResult dr = dbg_.disassemble(viewTop(), h, o, viewThread_);
     rowAddr_.clear(); rowSymAddr_.clear(); rowSymDesc_.clear(); rowFrameAddr_.clear(); // 毎フレーム作り直し（backtrace 分も）
+    int bytew = 0; // d トグル時のバイト列桁揃え幅（可視行中の最大命令長。arm64=4 固定 / x86 は可変）
+    if (showBytes_) { for (const auto& l : dr.lines) bytew = std::max(bytew, (int)l.bytes.size()); if (bytew > 15) bytew = 15; }
     int y = 0;
     std::string lastSrc; // 直前に出したソース行（重複抑制）
     for (const auto& l : dr.lines) {
@@ -902,7 +905,15 @@ private:
       std::string mark = l.bp.kind != BpMark::None ? (l.bp.kind == BpMark::Soft ? "\x1b[31m●\x1b[0m" : "\x1b[33m◆\x1b[0m") : " ";
       std::string cur = isCursor ? "\x1b[1m▸\x1b[0m" : " "; // ▸ は選択カーソル行のみ（PC は行全体の反転バーで示す。v1 と同じ）
       std::string ab = fmtAddrDisp(l.addr, dr.imageBase);
-      std::string line = mark + cur + " " + ab + "  " + l.mnemonic + (l.opStr.empty() ? "" : (" " + l.opStr));
+      std::string bc; // 生バイト列（薄色）。アドレスとニーモニックの間に桁揃えして挿入
+      if (showBytes_) {
+        std::string hb;
+        for (size_t i = 0; i < l.bytes.size(); i++) { char t[4]; snprintf(t, sizeof(t), "%02x", l.bytes[i]); if (i) hb += ' '; hb += t; }
+        int w = bytew > 0 ? bytew * 3 - 1 : 0;
+        if ((int)hb.size() < w) hb.append(w - (int)hb.size(), ' '); // 短い命令は右側を空白で埋めて揃える
+        bc = "\x1b[2m" + hb + "\x1b[0m  ";
+      }
+      std::string line = mark + cur + " " + ab + "  " + bc + l.mnemonic + (l.opStr.empty() ? "" : (" " + l.opStr));
       // 飛び先シンボル／システムコールを行末に注釈（v1 と同じ "  ; " / "  ; → " 形式。注釈名も含む）。
       if (l.target) {
         if (!l.target->indirect) { // 直接 call/jmp: 解決済みシンボルを付す
@@ -1109,6 +1120,7 @@ private:
   std::string anchorExpr_; uint64_t anchorVal_ = 0; bool anchorValid_ = false; // :anchor（式±off 表示）
   bool autoFuncRel_ = true; // 既定 ON: TEXT の命令を関数相対 func+0xNN で表示（lldb <+N> 相当。:anchor off で解除）
   int layout_ = 0;       // 0=標準 / 1=コード広め / 2=逆アセンブルのみ / 3=レジスタ重視（l で巡回）
+  bool showBytes_ = false; // 逆アセンブル行に生バイト列を併記（d でトグル。既定 OFF）
   std::unordered_map<RequestId, UiAction> pending_;
 
   // :x（式なし）の継続位置。継続を持つのは L3（CommandInterpreter.cpp hExamine 参照）。

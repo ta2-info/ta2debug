@@ -153,6 +153,7 @@ struct DisasmOptions {
 struct DisasmLine {
   uint64_t addr = 0;
   uint8_t size = 0;
+  std::vector<uint8_t> bytes;               // この命令の生バイト列（ソフトブレイクの INT3/BRK は元命令へ復元済み。d トグル表示用）
   std::string mnemonic, opStr;
   InsnKind kind = InsnKind::Other;
   bool isPc = false;

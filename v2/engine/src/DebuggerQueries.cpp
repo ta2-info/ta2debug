@@ -200,6 +200,11 @@ DisasmResult Debugger::disassemble(uint64_t addr, int count, DisasmOptions o, Th
     }
     line.addr = in.address;
     line.size = in.size;
+    { // 生バイト列（code は maskBreakpoints 済み＝INT3/BRK は元命令へ戻っている）。範囲外は切り詰め。
+      size_t off = (size_t)(in.address - start);
+      size_t n = in.size;
+      if (off < got) { if (off + n > got) n = got - off; line.bytes.assign(code.data() + off, code.data() + off + n); }
+    }
     line.mnemonic = in.mnemonic;
     line.opStr = in.opStr;
     line.kind = in.kind;

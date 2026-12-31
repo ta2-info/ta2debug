@@ -378,6 +378,7 @@ ui.key.auto                    = a        auto (continue, auto-stopping at call/
 ui.key.reg                     = r        show registers
 ui.key.bp                      = b        toggle breakpoint at cursor/PC
 ui.key.layout                  = l / L / 1-4   change layout (l next, L prev, digit direct)
+ui.key.bytes                   = d        toggle instruction bytes column (default off)
 ui.key.thread                  = Tab      cycle focus panes (disassembly / threads / backtrace)
 ui.key.cursor                  = up/down  move within the focused pane (disasm cursor / thread select / backtrace scroll)
 ui.key.page                    = C-f C-b  page the focused pane forward/back (also in lists and overlays)
@@ -427,6 +428,8 @@ ui.sc.names_bsd                = BSD syscalls ({n})
 ui.sc.names_mach               = Mach traps ({n})
 ui.sc.names_none               = (none)
 ui.layout.changed              = layout {n}
+ui.bytes.shown                 = instruction bytes shown
+ui.bytes.hidden                = instruction bytes hidden
 ui.search.cancelled            = search cancelled
 ui.search.progress             = searching symbols... {done}/{total} (ESC to cancel)
 ui.mouse.on                    = mouse: ON (click=copy word / Shift=bp / Option=jump / double-click=bp / drag=select, ⌥ rectangle / wheel=scroll / hover=underline)
