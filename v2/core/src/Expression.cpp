@@ -218,6 +218,21 @@ bool Expression::parseName(uint64_t& v) {
     v = base->loadAddr;
     return true;
   }
+  // 'current' は「いま PC が居る実行体／ライブラリ」の基底。uselib の明示指定に左右されない。
+  // 逆参照の整形（TargetSession::describeAddress が出す "current+0xNN"）を読み戻せるようにする。
+  if (name == "current") {
+    uint64_t pc = 0;
+    if (!ctx_.evalStopped() || !ctx_.evalReadRegister("pc", pc) || !pc) {
+      pos_ = start; return fail(Msg::of(MsgId::ErrExprCurrentNoPc));
+    }
+    const Image* im = ctx_.evalImages().byAddress(pc);
+    if (!im) {
+      char b[24]; snprintf(b, sizeof(b), "0x%llx", (unsigned long long)pc);
+      pos_ = start; return fail(Msg::of(MsgId::ErrExprCurrentNoImage).str("pc", b));
+    }
+    v = im->loadAddr;
+    return true;
+  }
   if (!defImg && !mainImg) { pos_ = start; return fail(Msg::of(MsgId::ErrExprNoImages).str("name", name)); }
   std::vector<const Symbol*> hits;
   if (defImg) hits = ctx_.evalSymbols().byName(*defImg, name);

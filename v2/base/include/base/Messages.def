@@ -75,6 +75,9 @@ TA2_MSG(ErrExprNoLib,             "err.expr.no_lib",               "ライブラ
 TA2_MSG(ErrExprSymNotInLib,       "err.expr.sym_not_in_lib",       "シンボル '{name}' が {lib} に無い")
 TA2_MSG(ErrExprNoName,            "err.expr.no_name",              "名前がない")
 TA2_MSG(ErrExprNoDefaultLib,      "err.expr.no_default_lib",       "既定ライブラリ／主実行ファイルが不明")
+TA2_MSG(ErrExprCurrentNoPc,       "err.expr.current_no_pc",        "current: 停止中の PC が無い（停止している？）")
+// {pc} は 16 進アドレス（0x… 整形済み）。
+TA2_MSG(ErrExprCurrentNoImage,    "err.expr.current_no_image",     "current: PC ({pc}) を含むイメージが無い")
 TA2_MSG(ErrExprNoImages,          "err.expr.no_images",            "'{name}': 探すイメージが無い（アタッチ済み？）")
 TA2_MSG(ErrExprCancelled,         "err.expr.cancelled",            "中止しました")
 // {libs} は「libA, libB …」（イメージ名の列挙）。
