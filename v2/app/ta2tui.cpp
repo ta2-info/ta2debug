@@ -628,6 +628,8 @@ private:
         add(MsgId::UiHelpCmdsTitle);
         auto cmds = report_.commandList(":", /*skipBatchOnly=*/true); // コマンドは : 始まり・TUI 不可の BatchOnly は除外
         lines.insert(lines.end(), cmds.begin(), cmds.end());
+        auto note = report_.exprNote(); // 式の書き方（lib/current・探索順）を末尾に
+        lines.insert(lines.end(), note.begin(), note.end());
         openOverlay(tr_.tr(Msg::of(MsgId::UiTitleHelp)), lines);
         break;
       }

@@ -406,6 +406,11 @@ TA2_MSG(UiHelpTitle,              "ui.help.title",                 "{app} コマ
 TA2_MSG(UiHelpKeysTitle,          "ui.help.keys_title",            "― キー操作（1 文字）―")
 TA2_MSG(UiHelpMouseTitle,         "ui.help.mouse_title",           "― マウス操作（:mouse off で端末選択へ）―")
 TA2_MSG(UiHelpCmdsTitle,          "ui.help.cmds_title",            "― コマンド（: で始める。例 :b main）―")
+// ヘルプ末尾の式の補足（dim 表示）。v1 main.cpp のフッターに相当。
+TA2_MSG(UiHelpExprTitle,          "ui.help.expr_title",            "― 式の書き方 ―")
+TA2_MSG(UiHelpExprBasic,          "ui.help.expr_basic",            "16 進(0x..)/10 進、シンボル名、レジスタ名（$pc/$sp/$rax 等）、main+0x10 の加減算・乗除、*式（ポインタ参照）が使えます")
+TA2_MSG(UiHelpExprBases,          "ui.help.expr_bases",            "lib＝既定ライブラリ（uselib、無ければ主実行ファイル）の基底、current＝いま PC が居るイメージの基底")
+TA2_MSG(UiHelpExprOrder,          "ui.help.expr_order",            "シンボル名はライブラリ名省略時、uselib → いま停止中のイメージ（実行文脈）→ 主実行ファイル → 全イメージ の順に探索（ライブラリ名!名前 で明示指定も可）")
 TA2_MSG(UiKeyColon,               "ui.key.colon",                  ":        コマンド入力モード")
 TA2_MSG(UiKeyStep,                "ui.key.step",                   "s        ステップイン（関数に入る）")
 TA2_MSG(UiKeyNext,                "ui.key.next",                   "n        ステップオーバ")

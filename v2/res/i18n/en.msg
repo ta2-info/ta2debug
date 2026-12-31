@@ -373,6 +373,10 @@ ui.help.title                  = {app} command list
 ui.help.keys_title             = — keys (single press) —
 ui.help.mouse_title            = — mouse (:mouse off to use the terminal's selection) —
 ui.help.cmds_title             = — commands (type with ':', e.g. :b main) —
+ui.help.expr_title             = — writing expressions —
+ui.help.expr_basic             = hex (0x..)/decimal, symbol names, register names ($pc/$sp/$rax, ...), add/sub & mul/div like main+0x10, *expr (pointer deref)
+ui.help.expr_bases             = lib = base of the default library (uselib, else the main executable); current = base of the image the PC is in
+ui.help.expr_order             = with the library omitted, a symbol is searched uselib -> the stopped image (current context) -> main executable -> all images (or qualify as library!name)
 ui.key.colon                   = :        command input mode
 ui.key.step                    = s        step into
 ui.key.next                    = n        step over

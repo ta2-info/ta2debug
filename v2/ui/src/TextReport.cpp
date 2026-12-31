@@ -332,11 +332,22 @@ std::vector<std::string> TextReport::commandList(const std::string& prefix, bool
   return out;
 }
 
+std::vector<std::string> TextReport::exprNote() const {
+  std::vector<std::string> out;
+  out.push_back("");
+  out.push_back(tr_.tr(Msg::of(MsgId::UiHelpExprTitle)));
+  for (MsgId m : { MsgId::UiHelpExprBasic, MsgId::UiHelpExprBases, MsgId::UiHelpExprOrder })
+    out.push_back("  " + tr_.tr(Msg::of(m)));
+  return out;
+}
+
 std::vector<std::string> TextReport::help() const {
   std::vector<std::string> out;
   out.push_back(tr_.tr(Msg::of(MsgId::UiHelpTitle).str("app", appName_)));
   auto cmds = commandList("");
   out.insert(out.end(), cmds.begin(), cmds.end());
+  auto note = exprNote();
+  out.insert(out.end(), note.begin(), note.end());
   return out;
 }
 

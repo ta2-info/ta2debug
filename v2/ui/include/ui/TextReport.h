@@ -60,6 +60,9 @@ public:
   // TUI の help は「キー操作」セクションと分けて、このコマンド一覧を ":" 付きで並べる。
   std::vector<std::string> commandList(const std::string& prefix, bool skipBatchOnly = false) const;
 
+  // ヘルプ末尾の「式の書き方」注記（見出し＋数行）。help() と TUI の help 画面の両方で使う。
+  std::vector<std::string> exprNote() const;
+
 private:
   const Translator& tr_;
   engine::Debugger& dbg_;
