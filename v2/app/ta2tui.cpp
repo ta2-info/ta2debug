@@ -877,10 +877,11 @@ private:
       if (tH > 0) { int trow = 1 + regH + 1; tPaneA_ = trow; renderThreads(rcol, trow, tH, rw, th); tPaneB_ = trow + tH; }
       bPaneA_ = bPaneB_ = -1;
       if (bh > 0) { int brow = 1 + topH + 1; bPaneA_ = brow; renderBacktrace(0, brow, bh, cols); bPaneB_ = brow + bh; }
-      // どのペインも描かない“隙間”を毎回消す（直前のオーバーレイ＝:x ダンプ等の残骸がそのまま残るのを防ぐ）:
-      //   1) 上段と backtrace の区切り行（全幅）  2) 左=逆アセと右=レジスタの間の縦ギャップ列 [leftW, rcol)。
+      // どのペインも描かない“隙間”＝上段と backtrace の区切り行（全幅）を毎回消す
+      //（直前のオーバーレイ＝:x ダンプ等の残骸がそのまま残るのを防ぐ）。
+      // 左右カラム間の縦ギャップは別途消さない: renderDisasm の putAt が毎行 \x1b[K で行末まで
+      // 消すため既にクリア済みで、ここで clearCols すると putAt の \x1b[K が右のレジスタ列まで消してしまう。
       if (bh > 0) term_.clearLine(1 + topH);
-      if (rcol > leftW) for (int y = 1; y <= topH; y++) clearCols(leftW, y, rcol - leftW);
     } else {
       // 縦積み（1=コード広め / 2=逆アセのみ / 3=レジスタ重視、および cols<60 の標準フォールバック）。
       int R = 6, B = 5;
