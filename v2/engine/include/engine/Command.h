@@ -69,6 +69,8 @@ struct StructDump { std::string typeName; AddrSpec at; };
 struct TypeList { std::string image; std::string filter; };
 // :what <式>。アドレスの正体推定（結果は LinesResult）。
 struct WhatIs { AddrSpec at; };
+// :str <式>。式のアドレスにある libc++ std::string（SSO）を復号して内容を表示（結果は LinesResult）。
+struct StrDump { AddrSpec at; };
 // :map[/書式] <tree式> [値オフセット] [件数] [ポインタ先バイト数]。libc++ std::map/std::set の __tree 走査（結果は LinesResult）。
 struct MapWalk { AddrSpec at; std::string spec; uint64_t valoff = 0x20; long nodes = -1; long derefBytes = 0; };
 // :fnsize [式]。関数サイズ推定（結果は LinesResult）。式省略時は停止 PC（$pc）。
@@ -86,7 +88,7 @@ using Command = std::variant<
   cmd::SyscallWatch, cmd::SyscallWatchOff, cmd::SyscallStop, cmd::SyscallStopOff,
   cmd::Evaluate, cmd::Describe, cmd::Examine, cmd::SetDisasmSyntax, cmd::ScanNonZero,
   cmd::RestoreText, cmd::Call,
-  cmd::StructDump, cmd::TypeList, cmd::WhatIs, cmd::MapWalk, cmd::FuncSize>;
+  cmd::StructDump, cmd::TypeList, cmd::WhatIs, cmd::StrDump, cmd::MapWalk, cmd::FuncSize>;
 
 } // namespace engine
 } // namespace ta2

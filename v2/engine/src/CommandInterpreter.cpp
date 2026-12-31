@@ -522,6 +522,12 @@ ParseResult hWhat(Ctx c) {
   cmd::WhatIs w; w.at = AddrSpec(trimStr(c.arg));
   return posted(c, w, showLines());
 }
+// :str <式>（式のアドレスにある libc++ std::string を SSO 復号して内容表示）
+ParseResult hStr(Ctx c) {
+  if (trimStr(c.arg).empty()) return usage(c);
+  cmd::StrDump s; s.at = AddrSpec(trimStr(c.arg));
+  return posted(c, s, showLines());
+}
 // :map[/書式] <tree式> [値オフセット=0x20] [件数|-] [ポインタ先バイト数]
 ParseResult hMap(Ctx c) {
   cmd::MapWalk m;
@@ -640,6 +646,7 @@ std::vector<CommandSpec> buildTable() {
     {"types",   {},          {"types"},             G::Inspect, "[image [filter]]",     N, MsgId::HelpTypes, A | T, hTypes},
     {"fnsize",  {"funcsize", "fsize"}, {"fnsize", "funcsize"}, G::Inspect, "[expr]",       N, MsgId::HelpFnsize, S | A | T, hFnsize},
     {"what",    {"whatis", "w?"}, {"what", "whatis"}, G::Inspect, "<expr>",             MsgId::UsageWhat, MsgId::HelpWhat, A | T, hWhat},
+    {"str",     {},          {"str"},               G::Inspect, "<expr>",                MsgId::UsageStr, MsgId::HelpStr, A | T, hStr},
     {"map",     {},          {"map"},               G::Inspect, "[/fmt] <tree-expr> [valoff] [count] [deref-bytes]", MsgId::UsageMap, MsgId::HelpMap, A | T | X, hMap},
     {"uselib",  {},          {"uselib"},            G::Inspect, "[name|-]",             N, MsgId::HelpUselib, T, hUselib},
     {"where",   {"backtrace", "frames"},        {}, G::Inspect, "",                     N, MsgId::HelpWhere, S | U, hWhere},

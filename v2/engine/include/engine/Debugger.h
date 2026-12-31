@@ -212,6 +212,7 @@ private:
   void exec(RequestId id, cmd::StructDump& c);
   void exec(RequestId id, cmd::TypeList& c);
   void exec(RequestId id, cmd::WhatIs& c);
+  void exec(RequestId id, cmd::StrDump& c);
   void exec(RequestId id, cmd::MapWalk& c);
   void exec(RequestId id, cmd::FuncSize& c);
 

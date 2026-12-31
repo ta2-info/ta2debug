@@ -889,6 +889,51 @@ std::vector<std::string> TargetSession::whatIs(uint64_t addr) {
   return out;
 }
 
+// ===== :str（libc++ std::string の SSO 復号） =====
+// 実測の Apple libc++（既定レイアウト）: オブジェクトは 24 バイト。先頭バイトの最下位ビットが long フラグ。
+//   short（最下位ビット=0）: size = 先頭バイト>>1、文字はオフセット +1 からインライン（NUL 終端）。
+//   long （最下位ビット=1）: [0]=容量(最下位ビットが long フラグ, 実容量=word0&~1) [1]=size [2]=char* データ。
+// 先頭行は見出し、2 行目に内容の引用（印字可能はそのまま／制御・非 ASCII は \xNN）。
+std::vector<std::string> TargetSession::cxxString(uint64_t addr, std::string& err) {
+  std::vector<std::string> out;
+  uint8_t raw[24] = {0}; size_t got = 0;
+  if (!target_.readMemory(addr, raw, sizeof(raw), &got) || got < sizeof(raw)) {
+    err = "オブジェクト(24 バイト)を読めません"; return out;
+  }
+  auto rd64 = [&](int off) { uint64_t v = 0; for (int i = 0; i < 8; i++) v |= (uint64_t)raw[off + i] << (8 * i); return v; };
+  auto quote = [](const uint8_t* p, size_t n) {
+    std::string s = "\"";
+    for (size_t i = 0; i < n; i++) { uint8_t c = p[i];
+      if (c == '\\' || c == '"') { s += '\\'; s += (char)c; }
+      else if (c >= 0x20 && c != 0x7f) s += (char)c;
+      else { char b[8]; snprintf(b, sizeof(b), "\\x%02x", c); s += b; } }
+    s += "\""; return s;
+  };
+  const size_t kMaxShow = 4096;
+  if ((raw[0] & 1) == 0) { // short
+    size_t size = raw[0] >> 1; if (size > 22) size = 22;
+    char hd[96]; snprintf(hd, sizeof(hd), "文字列 0x%llx  short, len %zu", (unsigned long long)addr, size);
+    out.push_back(hd);
+    out.push_back(quote(raw + 1, size));
+  } else {                 // long
+    uint64_t cap = rd64(0) & ~1ull, size = rd64(8), data = rd64(16);
+    char hd[176]; snprintf(hd, sizeof(hd), "文字列 0x%llx  long, len %llu, cap %llu, data 0x%llx",
+                           (unsigned long long)addr, (unsigned long long)size, (unsigned long long)cap, (unsigned long long)data);
+    out.push_back(hd);
+    if (size > (1ull << 30)) { out.push_back("(len が異常に大きい。std::string でない／別 ABI／破損の可能性)"); return out; }
+    size_t n = size < kMaxShow ? (size_t)size : kMaxShow;
+    if (n == 0) { out.push_back("\"\""); return out; }
+    std::vector<uint8_t> buf(n, 0); size_t g2 = 0;
+    if (!target_.readMemory(data, buf.data(), n, &g2) || g2 < n) {
+      char eb[80]; snprintf(eb, sizeof(eb), "(データ 0x%llx を読めません)", (unsigned long long)data);
+      out.push_back(eb);
+    } else {
+      out.push_back(quote(buf.data(), n) + (size > n ? "  …(切り詰め)" : ""));
+    }
+  }
+  return out;
+}
+
 // ===== :map（libc++ std::map/std::set の __tree 走査。v1 main.cpp の treeNodesLibcxx + handler を移植） =====
 std::vector<std::string> TargetSession::mapWalk(uint64_t treeAddr, const std::string& spec, uint64_t valoff,
                                                 long wantNodes, long derefBytes, std::string& title) {
