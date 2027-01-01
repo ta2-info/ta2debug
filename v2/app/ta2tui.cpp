@@ -272,6 +272,12 @@ private:
   }
 
   void key(int c) {
+    // Ctrl+C は最優先。実行中なら、オーバーレイ表示中・コマンド入力中・ピッカ等どの表示状態でも
+    // 対象を割り込み停止する（下の分岐に入ると overlayKey/cmdKey 等に吸われて無反応になるため先に処理）。
+    if (c == 3 && dbg_.state() == RunState::Running) {
+      dbg_.interrupt(); status_ = tr_.tr(Msg::of(MsgId::UiInterrupting));
+      return;
+    }
     if (term_.hasHover()) { term_.clearHover(); hoverStatus_.clear(); hoverRow_ = -1; } // キー操作でホバー下線は消す
     if (mode_ == Mode::Picker) { pickerKey(c); return; }
     if (mode_ == Mode::BpEdit) { bpEditKey(c); return; }
@@ -325,10 +331,8 @@ private:
         break;
       case 0x06: pageScroll(+1); break; // Ctrl+F: フォーカス枠を 1 ページ進める
       case 0x02: pageScroll(-1); break; // Ctrl+B: フォーカス枠を 1 ページ戻す
-      case 0x03: // Ctrl+C: 実行中の対象を割り込み停止（auto 中は auto を中断）。raw モードで ISIG を落として
-                 // いるので Ctrl+C はバイト 0x03 として届く（SIGINT にはならない）。idle/stopped では無視。
-        if (dbg_.state() == RunState::Running) { dbg_.interrupt(); status_ = tr_.tr(Msg::of(MsgId::UiInterrupting)); }
-        break;
+      // Ctrl+C（0x03）は key() 先頭で最優先処理済み（実行中はどの表示状態でも割り込み停止）。
+      // raw モードで ISIG を落としているので SIGINT にはならずバイトで届く。idle/stopped では何もしない。
       default: break;
     }
   }
