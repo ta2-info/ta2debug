@@ -62,6 +62,7 @@ struct UiAction {
     ShowExamine,          // :x / バッチの :dis（payload の ExamineResult。続きは nextAddr から）
     GotoDisasm,           // TUI の :dis <式>（value へペインを移動。完了時に Stopped を再確認すること）
     ShowLines,            // :struct / :types / :what / :map（payload の LinesResult を title 付きで表示）
+    EditAnnotation,       // m キー（cmd::AutoAnnotate）の完了後。payload の AnnotationEdit。既存なら編集行を開く
   } kind = None;
   std::string text;
   std::string text2;

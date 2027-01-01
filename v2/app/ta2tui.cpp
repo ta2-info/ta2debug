@@ -294,6 +294,12 @@ private:
         layout_ = c - '1'; status_ = tr_.tr(Msg::of(MsgId::UiLayoutChanged).num("n", layout_ + 1)); break;
       case 'd': showBytes_ = !showBytes_; status_ = tr_.tr(Msg::of(showBytes_ ? MsgId::UiBytesShown : MsgId::UiBytesHidden)); break; // 逆アセンブル行の生バイト列トグル
       case 'b': { uint64_t a = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (a) dbg_.post(cmd::ToggleBreakpointAt{a}); break; } // カーソル/PC にブレイク
+      case 'm': { // カーソル/PC にユーザ注釈を登録・編集（未登録なら func<16進> で登録、登録済みなら編集行を開く）
+        if (dbg_.state() != RunState::Stopped || !dbg_.attached()) break;
+        uint64_t a = cursor_ ? cursor_ : dbg_.stopInfo().pc; if (!a) break;
+        RequestId req = dbg_.post(cmd::AutoAnnotate{a});
+        UiAction ua; ua.kind = UiAction::EditAnnotation; pending_[req] = ua; // 完了後に編集行を開くためのフォローアップ
+        break; }
       case '\t': { // 表示中の枠を Tab で巡回（逆アセ → スレッド枠（複数時）→ backtrace 枠 → …）
         auto th = dbg_.threads();
         std::vector<Focus> order = { Focus::Disasm };
@@ -530,6 +536,19 @@ private:
       case UiAction::ShowLines:
         if (auto lr = std::get_if<LinesResult>(&res.payload)) openOverlay(lr->title, lr->lines);
         break;
+      case UiAction::EditAnnotation:
+        // m キーの完了。既存注釈なら編集行（:ann <addr>,<name>[,<memo>]）をプリフィルして開く。
+        // 新規登録は res.message（「シンボル登録: …／もう一度 m で編集」）が既に status に出ている。
+        if (auto ed = std::get_if<AnnotationEdit>(&res.payload)) {
+          if (ed->existing) {
+            char hx[20]; snprintf(hx, sizeof(hx), "0x%llx", (unsigned long long)ed->addr);
+            std::string l = std::string("ann ") + hx + "," + ed->name;
+            if (!ed->memo.empty()) l += "," + ed->memo;
+            cmdMode_ = true; cmdline_ = l; cmdCursor_ = (int)cmdline_.size();
+            status_ = tr_.tr(Msg::of(MsgId::UiAnnEditHint));
+          }
+        }
+        break;
       case UiAction::GotoDisasm:
         if (res.value) { cursor_ = *res.value; dTop_ = *res.value; dTrail_.clear(); } // ジャンプ: カーソルを表示先頭に
         break;
@@ -620,7 +639,7 @@ private:
         add(MsgId::UiHelpKeysTitle);
         for (MsgId m : { MsgId::UiKeyColon, MsgId::UiKeyStep, MsgId::UiKeyNext, MsgId::UiKeyNextHw,
                          MsgId::UiKeyCont, MsgId::UiKeyAuto, MsgId::UiKeyInterrupt, MsgId::UiKeyReg, MsgId::UiKeyBp, MsgId::UiKeyLayout,
-                         MsgId::UiKeyBytes, MsgId::UiKeyThread, MsgId::UiKeyCursor, MsgId::UiKeyPage, MsgId::UiKeyEsc, MsgId::UiKeyQuit })
+                         MsgId::UiKeyBytes, MsgId::UiKeyAnnotate, MsgId::UiKeyThread, MsgId::UiKeyCursor, MsgId::UiKeyPage, MsgId::UiKeyEsc, MsgId::UiKeyQuit })
           lines.push_back("  " + tr_.tr(Msg::of(m)));
         lines.push_back("");
         add(MsgId::UiHelpMouseTitle);
