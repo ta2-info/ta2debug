@@ -135,7 +135,11 @@ private:
   // ホバー: ポインタ直下の識別子語に下線を引き、ステータスへシンボル情報を出す。
   // 重い name→addr 全走査は呼ばない（軽い describe(addr) 逆引きと、逆アセ行の解決済み分岐先のみ使用）。
   void onHover(int col, int row) {
-    if (dbg_.state() != RunState::Stopped || mode_ != Mode::Normal || !overlay_.empty() || cmdMode_) {
+    // 最下段（ステータス/コマンド行）ではプレビューを出さない。ここは :p 等の結果が出る場所で、
+    // hoverStatus_ は描画優先なので、結果へマウスを運ぶとプレビューに奪われてコピーできなくなる。
+    // この行に来たらホバーを解除して status_（結果）を温存し、クリック/ドラッグでコピーできるようにする。
+    if (dbg_.state() != RunState::Stopped || mode_ != Mode::Normal || !overlay_.empty() || cmdMode_ ||
+        row >= term_.rows() - 1) {
       if (term_.hasHover()) { term_.clearHover(); hoverStatus_.clear(); hoverRow_ = -1; }
       return;
     }
