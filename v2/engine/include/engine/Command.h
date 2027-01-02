@@ -72,8 +72,11 @@ struct WhatIs { AddrSpec at; };
 // :str[/x] <式>。式のアドレスにある libc++ std::string（SSO）を復号して内容表示（結果は LinesResult）。
 // hex=true（str/x）は文字列でなくバイト配列（hex＋ASCII ダンプ）で表示（バイナリ std::string 用）。
 struct StrDump { AddrSpec at; bool hex = false; };
-// :map[/書式] <tree式> [値オフセット] [件数] [ポインタ先バイト数]。libc++ std::map/std::set の __tree 走査（結果は LinesResult）。
-struct MapWalk { AddrSpec at; std::string spec; uint64_t valoff = 0x20; long nodes = -1; long derefBytes = 0; };
+// :map[/[キー書式:]値書式] <tree式> [値オフセット|auto] [件数] [ポインタ先バイト数]。libc++ std::map/std::set の __tree 走査（結果は LinesResult）。
+// 書式は "キー書式:値書式"。キー書式省略＝文字列キー（ASCII 推定）。値書式の先頭 @v=std::vector / @s=std::string で
+//   値が STL のとき 1 段だけインライン展開（@v の残りは要素書式）。valoff=~0ULL は「省略/auto」＝pair<const K,V> の
+//   レイアウト（0x20 + round_up(sizeof(K), alignof(V))）から自動算出。
+struct MapWalk { AddrSpec at; std::string spec; uint64_t valoff = ~0ULL; long nodes = -1; long derefBytes = 0; };
 // :vec[/書式] <式> [件数] [ポインタ先バイト数]。libc++ std::vector（先頭3ポインタ begin/end/cap）の内容表示。
 // dump=true（無書式 / 単位なし書式＝例 /x）: [begin,end) を :x と同じクラシックダンプ（ExamineResult / ShowExamine）。
 //   count は表示バイト数（省略時は size ぶん）。vector<uint8_t> 等バイナリ向け。

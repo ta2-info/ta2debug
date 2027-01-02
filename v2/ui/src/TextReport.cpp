@@ -341,6 +341,15 @@ std::vector<std::string> TextReport::exprNote() const {
   return out;
 }
 
+std::vector<std::string> TextReport::mapNote() const {
+  std::vector<std::string> out;
+  out.push_back("");
+  out.push_back(tr_.tr(Msg::of(MsgId::UiHelpMapTitle)));
+  for (MsgId m : { MsgId::UiHelpMapEx1, MsgId::UiHelpMapEx2, MsgId::UiHelpMapEx3, MsgId::UiHelpMapEx4 })
+    out.push_back("  " + tr_.tr(Msg::of(m)));
+  return out;
+}
+
 std::vector<std::string> TextReport::help() const {
   std::vector<std::string> out;
   out.push_back(tr_.tr(Msg::of(MsgId::UiHelpTitle).str("app", appName_)));
@@ -348,6 +357,8 @@ std::vector<std::string> TextReport::help() const {
   out.insert(out.end(), cmds.begin(), cmds.end());
   auto note = exprNote();
   out.insert(out.end(), note.begin(), note.end());
+  auto mnote = mapNote();
+  out.insert(out.end(), mnote.begin(), mnote.end());
   return out;
 }
 

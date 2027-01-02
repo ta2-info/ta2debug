@@ -540,7 +540,9 @@ ParseResult hMap(Ctx c) {
   if (toks.empty()) return usage(c);
   m.spec = spec;
   m.at = AddrSpec(toks[0]);
-  if (toks.size() > 1) m.valoff = parseNum(toks[1]);
+  // 値オフセット: 数値なら明示、"auto"/"-"/"*" または省略なら ~0ULL（mapWalk が書式から自動算出）。
+  if (toks.size() > 1 && toks[1] != "auto" && toks[1] != "-" && toks[1] != "*") m.valoff = parseNum(toks[1]);
+  else m.valoff = ~0ULL;
   if (toks.size() > 2 && toks[2] != "-" && toks[2] != "*") m.nodes = (long)parseNum(toks[2]);
   if (toks.size() > 3) { long d = (long)parseNum(toks[3]); if (d < 0) d = 0; if (d > 4096) d = 4096; m.derefBytes = d; }
   return posted(c, m, showLines());

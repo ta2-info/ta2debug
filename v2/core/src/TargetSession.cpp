@@ -1128,6 +1128,20 @@ std::vector<std::string> TargetSession::mapWalk(uint64_t treeAddr, const std::st
     }
     if (kfmt=='c') ksize=1;
   }
+  // 値がコンテナなら 1 段だけインライン展開する: @v=std::vector / @s=std::string。
+  char valKind = 0;
+  { size_t at = valSpec.find('@'); if (at != std::string::npos && at + 1 < valSpec.size()) { char k = valSpec[at+1]; if (k=='v' || k=='s') valKind = k; } }
+  // 値オフセット自動計算。node+0x20 は pair<const K,V>。V の位置は round_up(sizeof(K), alignof(V))。
+  //   sizeof(K)=キー書式の単位（未指定＝文字列キーとみなし 24）, alignof(V)=コンテナは 8・スカラは単位。
+  //   valoff==~0ULL は「省略」の印（呼び出し側が設定）。書式が何も無い素の :map は従来どおり 0x20。
+  const int keySize = keySpec.empty() ? 24 : ksize;
+  const int valAlign = (valKind=='v' || valKind=='s') ? 8 : vsize;
+  bool offAuto = false; // レイアウトから実際に算出したか（素の :map の 0x20 フォールバックは除く）
+  if (valoff == ~0ULL) {
+    const bool haveSpec = (kfmt != 0 || valKind != 0 || !valSpec.empty());
+    if (haveSpec) { valoff = 0x20 + ((uint64_t)(keySize + valAlign - 1) / (uint64_t)valAlign * (uint64_t)valAlign); offAuto = true; }
+    else valoff = 0x20;
+  }
   // スカラ値整形（examine と同じ）。'a' はアドレス注記（describePtr）。
   auto fmtVal = [this](uint64_t v, char fmt, int size) -> std::string {
     if (size < 8) v &= (size == 1 ? 0xFFULL : size == 2 ? 0xFFFFULL : 0xFFFFFFFFULL);
@@ -1151,9 +1165,10 @@ std::vector<std::string> TargetSession::mapWalk(uint64_t treeAddr, const std::st
   if (maxN > cap) maxN = cap; if (maxN < 0) maxN = 0;
   auto nodes = treeNodes(treeAddr, maxN);
   bool mism = (wantNodes < 0 && sz > 0 && (uint64_t)nodes.size() != sz);
-  char th[224];
-  snprintf(th, sizeof(th), "map 0x%llx  size=%llu  走査 %zu 件%s",
+  char th[256];
+  snprintf(th, sizeof(th), "map 0x%llx  size=%llu  走査 %zu 件  値off=0x%llx%s%s",
            (unsigned long long)treeAddr, (unsigned long long)sz, nodes.size(),
+           (unsigned long long)valoff, offAuto ? "(自動)" : "",
            mism ? "  ⚠ size と不一致（別 ABI / 破損 / 上限）" : "");
   title = th;
   for (size_t i = 0; i < nodes.size(); i++) {
@@ -1192,7 +1207,38 @@ std::vector<std::string> TargetSession::mapWalk(uint64_t treeAddr, const std::st
       out.push_back("  lnk left " + w(0) + "  right " + w(8) + "  parent " + w(0x10) + "  color " + col);
     }
     uint64_t vaddr = n + valoff;
-    if (vfmt == 's') {
+    if (valKind == 'v') {
+      // 値が std::vector。begin/end/cap から要素を（要素書式で）1 段展開（上限 256 要素）。
+      uint64_t vb=0, ve=0, vc=0; std::string verr;
+      if (!vectorRange(vaddr, vb, ve, vc, verr)) {
+        char hb[112]; snprintf(hb, sizeof(hb), "  val 0x%012llx  (vector? %s)", (unsigned long long)vaddr, verr.c_str());
+        out.push_back(hb);
+      } else {
+        uint64_t elems = (ve - vb) / (uint64_t)vsize;
+        uint64_t capel = (vc - vb) / (uint64_t)vsize;
+        char hb[112]; snprintf(hb, sizeof(hb), "  vec 0x%012llx  size=%llu, cap=%llu（要素 %d バイト）",
+                               (unsigned long long)vaddr, (unsigned long long)elems, (unsigned long long)capel, vsize);
+        out.push_back(hb);
+        const uint64_t maxInner = 256;
+        uint64_t show = elems > maxInner ? maxInner : elems;
+        for (uint64_t idx = 0; idx < show; idx++) {
+          uint8_t eb[8]={0}; size_t g=0; std::string val;
+          if (target_.readMemory(vb + idx*(uint64_t)vsize, eb, vsize, &g) && g >= (size_t)vsize) {
+            uint64_t v=0; for (int b=0;b<vsize;b++) v|=(uint64_t)eb[b]<<(8*b); val = fmtVal(v, vfmt, vsize);
+          } else val = "??";
+          char lh[48]; snprintf(lh, sizeof(lh), "    [%llu] ", (unsigned long long)idx);
+          out.push_back(std::string(lh) + val);
+        }
+        if (elems > show) { char e[48]; snprintf(e, sizeof(e), "    …他 %llu 件", (unsigned long long)(elems - show)); out.push_back(e); }
+      }
+    } else if (valKind == 's') {
+      // 値が std::string。:str と同じ復号（SSO 短/ヒープ長の両対応）。
+      std::string serr; auto sl = cxxString(vaddr, false, serr);
+      char hb[64]; snprintf(hb, sizeof(hb), "  val 0x%012llx  std::string", (unsigned long long)vaddr);
+      out.push_back(hb);
+      if (!serr.empty()) out.push_back("    (" + serr + ")");
+      for (auto& s : sl) out.push_back("    " + s);
+    } else if (vfmt == 's') {
       std::string str; uint8_t c = 0;
       for (int q = 0; q < 256; q++) { if (!target_.readMemory(vaddr+q, &c, 1)) break; if (c==0) break; str += (c>=0x20 && c<0x7f) ? (char)c : '.'; }
       char hb[40]; snprintf(hb, sizeof(hb), "  val 0x%012llx  ", (unsigned long long)vaddr);

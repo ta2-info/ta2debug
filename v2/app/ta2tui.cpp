@@ -657,6 +657,8 @@ private:
         lines.insert(lines.end(), cmds.begin(), cmds.end());
         auto note = report_.exprNote(); // 式の書き方（lib/current・探索順）を末尾に
         lines.insert(lines.end(), note.begin(), note.end());
+        auto mnote = report_.mapNote(); // map の書式例（@v/@s・値オフセット自動）
+        lines.insert(lines.end(), mnote.begin(), mnote.end());
         openOverlay(tr_.tr(Msg::of(MsgId::UiTitleHelp)), lines);
         break;
       }

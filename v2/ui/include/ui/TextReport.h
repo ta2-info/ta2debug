@@ -62,6 +62,8 @@ public:
 
   // ヘルプ末尾の「式の書き方」注記（見出し＋数行）。help() と TUI の help 画面の両方で使う。
   std::vector<std::string> exprNote() const;
+  // ヘルプ末尾の「map の書き方」例（見出し＋数行）。覚えにくい map/[キー書式:]値書式 の具体例。
+  std::vector<std::string> mapNote() const;
 
 private:
   const Translator& tr_;
