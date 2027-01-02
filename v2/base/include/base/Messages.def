@@ -326,7 +326,7 @@ TA2_MSG(VecEmpty,                 "vec.empty",                     "vector {addr
 TA2_MSG(UsageStruct,              "usage.struct",                  "使い方: struct <型名>,<式>（例 struct Point,$rsp。:types で型名一覧）")
 TA2_MSG(UsageWhat,                "usage.what",                    "使い方: what <式>（例 what $rsp / what 0x100003f8e）")
 TA2_MSG(UsageStr,                 "usage.str",                     "使い方: str[/x] <式>（例 str $rdi。/x でバイト配列 hex ダンプ。libc++ std::string 内容）")
-TA2_MSG(UsageMap,                 "usage.map",                     "使い方: map[/書式] <tree式> [値オフセット=0x20] [件数|-] [ポインタ先バイト数]")
+TA2_MSG(UsageMap,                 "usage.map",                     "使い方: map[/[キー書式:]値書式] <tree式> [値オフセット=0x20] [件数|-] [ポインタ先バイト数]（例 map/wd:gx＝キー4バイト10進・値8バイト16進。キー書式省略時は文字列キー想定）")
 TA2_MSG(UsageVec,                 "usage.vec",                     "使い方: vec[/書式] <式> [件数] [ポインタ先バイト数]（/x または書式なし=[begin,end) を :x と同じダンプ、例 vec/x v＝vector<uint8_t>。単位付き書式=型付き列挙、例 vec/wd v＝int / vec/fg v＝double / vec/xg v 0 24＝ポインタ先24B）")
 TA2_MSG(HelpUselib,               "help.cmd.uselib",               "式でライブラリ名省略時に先に探す既定ライブラリを 表示 / 設定 / 解除")
 TA2_MSG(HelpWhere,                "help.cmd.where",                "バックトレース")

@@ -301,7 +301,7 @@ vec.empty                      = vector {addr}  size=0 (empty)
 usage.struct                   = usage: struct <type>,<expr>  (e.g. struct Point,$rsp; :types lists type names)
 usage.what                     = usage: what <expr>  (e.g. what $rsp / what 0x100003f8e)
 usage.str                      = usage: str[/x] <expr>  (e.g. str $rdi; /x = byte (hex) dump; libc++ std::string)
-usage.map                      = usage: map[/fmt] <tree-expr> [valoff=0x20] [count|-] [deref-bytes]
+usage.map                      = usage: map[/[keyfmt:]valfmt] <tree-expr> [valoff=0x20] [count|-] [deref-bytes] (e.g. map/wd:gx = key 4-byte decimal, value 8-byte hex; omit keyfmt for string keys)
 usage.vec                      = usage: vec[/fmt] <expr> [count] [deref-bytes]  (/x or no fmt = dump [begin,end) like :x, e.g. vec/x v = vector<uint8_t>; sized fmt = typed elements, e.g. vec/wd v = int / vec/fg v = double / vec/xg v 0 24 = ptr -> 24B)
 help.cmd.uselib                = show / set / clear the default library searched first when an expression omits the library name
 help.cmd.where                 = backtrace

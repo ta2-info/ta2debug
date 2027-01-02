@@ -1107,13 +1107,27 @@ std::vector<std::string> TargetSession::mapWalk(uint64_t treeAddr, const std::st
     }
     return nodes;
   };
+  // 書式は "キー書式:値書式" の 2 部構成（後方互換）。':' があれば左をキー用、右を値用に使う。
+  // ':' が無ければ全体を値書式とし、キーは従来どおり node+0x20 近傍の ASCII 推定で見せる。
+  std::string keySpec, valSpec = spec;
+  { size_t colon = spec.find(':'); if (colon != std::string::npos) { keySpec = spec.substr(0, colon); valSpec = spec.substr(colon + 1); } }
   // 値表示の書式（examine と同じ解釈。既定 4xg）。
   int vcount = 0; char vfmt = 'x'; int vsize = 0;
-  { size_t i = 0; while (i < spec.size() && spec[i]>='0' && spec[i]<='9') { vcount=vcount*10+(spec[i]-'0'); i++; }
-    for (; i < spec.size(); i++) { char c=spec[i];
+  { size_t i = 0; while (i < valSpec.size() && valSpec[i]>='0' && valSpec[i]<='9') { vcount=vcount*10+(valSpec[i]-'0'); i++; }
+    for (; i < valSpec.size(); i++) { char c=valSpec[i];
       if (c=='b')vsize=1; else if(c=='h')vsize=2; else if(c=='w')vsize=4; else if(c=='g')vsize=8;
       else if(c=='x'||c=='d'||c=='u'||c=='o'||c=='t'||c=='c'||c=='f'||c=='a'||c=='s')vfmt=c; }
     if (vcount<=0) vcount = (vfmt=='s')?1:4; if (vsize<=0) vsize=8; if (vfmt=='c') vsize=1; }
+  // キー表示の書式（keySpec が空なら kfmt=0＝従来の ASCII 推定）。数値キー用: 既定は 8 バイト 10 進。
+  char kfmt = 0; int ksize = 8;
+  if (!keySpec.empty()) {
+    kfmt = 'd';
+    for (char c : keySpec) {
+      if (c=='b')ksize=1; else if(c=='h')ksize=2; else if(c=='w')ksize=4; else if(c=='g')ksize=8;
+      else if(c=='x'||c=='d'||c=='u'||c=='o'||c=='t'||c=='c'||c=='f'||c=='a'||c=='s')kfmt=c;
+    }
+    if (kfmt=='c') ksize=1;
+  }
   // スカラ値整形（examine と同じ）。'a' はアドレス注記（describePtr）。
   auto fmtVal = [this](uint64_t v, char fmt, int size) -> std::string {
     if (size < 8) v &= (size == 1 ? 0xFFULL : size == 2 ? 0xFFFFULL : 0xFFFFFFFFULL);
@@ -1144,14 +1158,30 @@ std::vector<std::string> TargetSession::mapWalk(uint64_t treeAddr, const std::st
   title = th;
   for (size_t i = 0; i < nodes.size(); i++) {
     uint64_t n = nodes[i];
-    uint8_t kb[24]; std::vector<char> kok; readMemoryTolerant(n + 0x20, kb, kok, sizeof(kb));
-    std::string key, run;
-    for (size_t j = 0; j < sizeof(kb); j++) {
-      char c = kok[j] ? (char)kb[j] : 0;
-      if (c >= 0x20 && c < 0x7f) { run += c; if (run.size() > key.size()) key = run; } else run.clear();
+    std::string key;
+    if (kfmt == 0) {
+      // 従来: node+0x20 近傍 24 バイトの最長 ASCII 連続列（libc++ std::string SSO キー想定）。
+      uint8_t kb[24]; std::vector<char> kok; readMemoryTolerant(n + 0x20, kb, kok, sizeof(kb));
+      std::string run;
+      for (size_t j = 0; j < sizeof(kb); j++) {
+        char c = kok[j] ? (char)kb[j] : 0;
+        if (c >= 0x20 && c < 0x7f) { run += c; if (run.size() > key.size()) key = run; } else run.clear();
+      }
+      if (!key.empty()) key = "\"" + key + "\"";
+    } else if (kfmt == 's') {
+      // キーが C 文字列（node+0x20 がポインタでなく実体文字列のとき）。
+      std::string str; uint8_t c = 0;
+      for (int q = 0; q < 256; q++) { if (!target_.readMemory(n + 0x20 + q, &c, 1)) break; if (c==0) break; str += (c>=0x20 && c<0x7f) ? (char)c : '.'; }
+      key = "\"" + str + "\"";
+    } else {
+      // 数値/スカラキー: node+0x20 から ksize バイトを keySpec の書式で整形。
+      uint8_t kb[8] = {0}; std::vector<char> kok; readMemoryTolerant(n + 0x20, kb, kok, (size_t)ksize);
+      bool allok = true; for (int b = 0; b < ksize; b++) if (!kok[b]) { allok = false; break; }
+      if (allok) { uint64_t kv = 0; for (int b = 0; b < ksize; b++) kv |= (uint64_t)kb[b] << (8*b); key = fmtVal(kv, kfmt, ksize); }
+      else key = "??";
     }
     char hd[80]; snprintf(hd, sizeof(hd), " [%zu] node 0x%llx", i, (unsigned long long)n);
-    std::string head = hd; if (!key.empty()) head += "  key:\"" + key + "\"";
+    std::string head = hd; if (!key.empty()) head += "  key:" + key;
     out.push_back(head);
     { uint8_t lb[0x19]; std::vector<char> lok; readMemoryTolerant(n, lb, lok, sizeof(lb));
       auto w = [&](int off) -> std::string {
