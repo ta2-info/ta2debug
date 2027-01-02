@@ -301,7 +301,7 @@ vec.empty                      = vector {addr}  size=0 (empty)
 usage.struct                   = usage: struct <type>,<expr>  (e.g. struct Point,$rsp; :types lists type names)
 usage.what                     = usage: what <expr>  (e.g. what $rsp / what 0x100003f8e)
 usage.str                      = usage: str[/x] <expr>  (e.g. str $rdi; /x = byte (hex) dump; libc++ std::string)
-usage.map                      = usage: map[/[keyfmt:]valfmt] <tree-expr> [valoff|auto] [count|-] [deref-bytes] (e.g. map/wd:gd m = int32 key/int64 value; map/wd:@vwu m = value is vector<uint32>, expanded; omit valoff for auto; see help)
+usage.map                      = usage: map[/[keyfmt:]valfmt] <tree-expr> [valoff|auto] [count|-] [deref-bytes] (<tree-expr> = address of the map/set; e.g. map/wd:gd <expr> = int32 key/int64 value; map/wd:@vwu <expr> = value is vector<uint32>, expanded; omit valoff for auto; see help)
 usage.vec                      = usage: vec[/fmt] <expr> [count] [deref-bytes]  (/x or no fmt = dump [begin,end) like :x, e.g. vec/x v = vector<uint8_t>; sized fmt = typed elements, e.g. vec/wd v = int / vec/fg v = double / vec/xg v 0 24 = ptr -> 24B)
 help.cmd.uselib                = show / set / clear the default library searched first when an expression omits the library name
 help.cmd.where                 = backtrace
@@ -382,10 +382,10 @@ ui.help.expr_basic             = hex (0x..)/decimal, symbol names, register name
 ui.help.expr_bases             = lib = base of the default library (uselib, else the main executable); current = base of the image the PC is in
 ui.help.expr_order             = with the library omitted, a symbol is searched uselib -> the stopped image (current context) -> main executable -> all images (or qualify as library!name)
 ui.help.map_title              = — writing map (map/[keyfmt:]valfmt <expr>; omit the value offset for auto) —
-ui.help.map_ex1                = map/wd:gd m        e.g. std::map<int32,int64>: key=w(4B)d(dec), value=g(8B)d (offset auto)
-ui.help.map_ex2                = map/wd:@vwu m      e.g. std::map<int32,vector<uint32>>: @v=value is a vector, wu=4B unsigned elems (expanded)
-ui.help.map_ex3                = map/@s m           e.g. std::map<string,string>: key omitted=string, @s=value is std::string (offset auto)
-ui.help.map_ex4                = units b/h/w/g (1/2/4/8B), display x/d/u/o/t/c/f/a; the offset can still be given explicitly (e.g. map/wd m 0x28)
+ui.help.map_ex1                = map/wd:gd <expr>     std::map<int32,int64>: key=w(4B)d(dec), value=g(8B)d (offset auto)
+ui.help.map_ex2                = map/wd:@vwu <expr>   std::map<int32,vector<uint32>>: @v=value is a vector, wu=4B unsigned elems (expanded)
+ui.help.map_ex3                = map/@s <expr>        std::map<string,string>: key omitted=string, @s=value is std::string (offset auto)
+ui.help.map_ex4                = <expr> = address of the map/set object (a symbol or $rdi, ...); units b/h/w/g (1/2/4/8B), display x/d/u/o/t/c/f/a; offset can be explicit (e.g. map/wd <expr> 0x28)
 ui.key.colon                   = :        command input mode
 ui.key.step                    = s        step into
 ui.key.next                    = n        step over
